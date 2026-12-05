@@ -158,6 +158,7 @@
     year: now.getFullYear(),
     month: now.getMonth(),
     selected: toWeekday(today),
+    pick: null,            // 막대를 눌러 고른 일정 (`이름|부서|시작일`); 그 일정의 날짜 전체를 강조
     query: "",
     depts: new Set(loadDepts()),
     hiddenTypes: new Set(),
@@ -307,6 +308,7 @@
   }
 
   const MAX_LANES = Infinity; // show every lane, never collapse into "N more"
+  const pickKey = (sp) => `${sp.name}|${sp.dept}|${sp.start}`;
 
   function addDays(dateStr, n) {
     const d = new Date(dateStr + "T00:00:00");
@@ -435,22 +437,35 @@
       for (let i = seg.s; i <= seg.e; i++) hiddenPerDay[i] += 1;
     }
 
-    const select = (key) => { state.selected = key; render(); };
+    // 날짜 칸을 누르면 그 날짜만, 막대를 누르면 그 일정(연속된 휴가일 전체)까지 선택
+    const select = (key, sp = null) => { state.selected = key; state.pick = sp && pickKey(sp); render(); };
+    const picked = state.pick ? spans.find((sp) => pickKey(sp) === state.pick) : null;
+    const inPick = (key) => !!picked && key >= picked.start && key <= picked.end;
     const children = [];
 
     week.forEach((d, i) => {
       const key = keys[i];
       const list = byDate.get(key) ?? [];
       const hol = holidays.get(key);
+      const pick = inPick(key);
       const cls = ["day",
         d.getMonth() !== state.month && "outside",
         key === today && "today",
         key === state.selected && "selected",
         hol && "holiday",
+        pick && "picked",
+        // 고른 날짜들을 한 덩어리로: 이웃 칸(좌·우, 위·아래 주의 같은 요일)이 같은 일정이 아닌 쪽에만 테두리
+        pick && !(i > 0 && inPick(keys[i - 1])) && "pick-l",
+        pick && !(i < keys.length - 1 && inPick(keys[i + 1])) && "pick-r",
+        pick && !inPick(addDays(key, -7)) && "pick-t",
+        pick && !inPick(addDays(key, 7)) && "pick-b",
       ].filter(Boolean).join(" ");
+      // 고른 일정의 날짜는 그날 휴가 구분의 색으로 (사이에 낀 공휴일은 회색)
+      const pickColor = pick ? (picked.runOf.has(key) ? typeColor(picked.runOf.get(key).type) : GAP_COLOR) : null;
       // 배경 칸 (클릭 영역)
       children.push(h("button", {
-        type: "button", class: cls + (i === 0 ? " first" : ""), style: { "grid-column": String(i + 1) },
+        type: "button", class: cls + (i === 0 ? " first" : ""),
+        style: { "grid-column": String(i + 1), "--pick-color": pickColor },
         "aria-label": `${d.getMonth() + 1}월 ${d.getDate()}일${hol ? " " + hol[0].name : ""}, 휴가 ${list.length}명`,
         onclick: () => select(key),
       }));
@@ -501,7 +516,7 @@
         const gap = !p.run;
         children.push(h("button", {
           type: "button",
-          class: ["bar", gap && "gap", contL && "cont-left", contR && "cont-right"].filter(Boolean).join(" "),
+          class: ["bar", gap && "gap", contL && "cont-left", contR && "cont-right", sp === picked && "hover"].filter(Boolean).join(" "),
           "data-span": sp.id,
           style: {
             "--type-color": gap ? GAP_COLOR : typeColor(p.run.type),
@@ -511,13 +526,13 @@
           },
           title,
           onmouseenter: () => hoverSpan(sp.id, true),
-          onmouseleave: () => hoverSpan(sp.id, false),
-          // 막대를 누르면 누른 위치의 날짜를 선택
+          onmouseleave: () => { if (sp !== picked) hoverSpan(sp.id, false); },
+          // 막대를 누르면 누른 위치의 날짜와 그 일정 전체를 선택
           onclick: (ev) => {
             const rect = ev.currentTarget.getBoundingClientRect();
             const cols = p.e - p.s + 1;
             const idx = Math.min(cols - 1, Math.max(0, Math.floor(((ev.clientX - rect.left) / rect.width) * cols)));
-            select(keys[p.s + idx]);
+            select(keys[p.s + idx], sp);
           },
         },
           p === namePiece ? h("span", { class: "chip-name" }, sp.name) : null,
@@ -579,7 +594,7 @@
     h("button", {
       type: "button",
       onclick: () => {
-        state.year = now.getFullYear(); state.month = now.getMonth(); state.selected = toWeekday(today);
+        state.year = now.getFullYear(); state.month = now.getMonth(); state.selected = toWeekday(today); state.pick = null;
         calAutoTop = calEl.scrollTop; // even within the same month, bring today's week back up
         render();
       },
