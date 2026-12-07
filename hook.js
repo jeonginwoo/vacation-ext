@@ -202,10 +202,10 @@
     if (replayed && !force) return;
     replayed = true;
     const base = templateUrl.slice(0, templateUrl.indexOf("/tables/") + "/tables/".length);
-    const queries = REFRESH_QUERIES.map(([listId, select]) => `${base}${listId}/items?%24select=${encodeURIComponent(select)}&%24top=500`);
+    const queries = REFRESH_QUERIES.map(([listId, select]) => `${base}${listId}/items?%24select=${encodeURIComponent(select)}`);
     // leave balances of everyone (same lists the app loads on its leave screen)
     for (const [listId, kind] of Object.entries(BALANCE_LISTS)) {
-      queries.push(`${base}${listId}/items?%24select=${encodeURIComponent(BALANCE_SELECT[kind])}&%24top=500`);
+      queries.push(`${base}${listId}/items?%24select=${encodeURIComponent(BALANCE_SELECT[kind])}`);
     }
     let pending = queries.length;
     let ok = 0;
@@ -215,15 +215,48 @@
     };
     diag("replay", { count: queries.length });
     for (const url of queries) {
+      fetchAll(url, headers).then(({ rows, complete, pages }) => {
+        if (pages > 0) ok++;
+        diag("replay-list", { listId: urlInfo(url).listId, pages, count: rows.length, complete });
+        // one combined response per list; an incomplete one is marked so nothing gets cleaned up
+        if (rows.length) handleResponse(url, { value: rows, "@odata.nextLink": complete ? undefined : "incomplete" }, "replay");
+      }).catch(() => {}).then(done);
+    }
+  }
+
+  // A list holds more rows than one request returns (500), and the newest rows come last, so read
+  // the whole list page by page: ordered by ID, each page asks for the IDs after the previous one.
+  const PAGE_SIZE = 500;
+  const MAX_PAGES = 100;
+  function getPage(url, headers) {
+    return new Promise((resolve) => {
       const xhr = new XMLHttpRequest();
-      // goes through the patched open/send above, so the response is captured like any other
       xhr.open("GET", url);
+      xhr.__vbReplay = true; // handled here, not by the patched send below
       for (const [k, v] of Object.entries(headers)) {
         try { xhr.setRequestHeader(k, v); } catch {}
       }
-      xhr.addEventListener("loadend", () => { if (xhr.status >= 200 && xhr.status < 300) ok++; done(); });
+      xhr.addEventListener("loadend", () => {
+        if (xhr.status < 200 || xhr.status >= 300) { resolve(null); return; }
+        readXhrBody(xhr).then(({ body }) => resolve(Array.isArray(body?.value) ? body.value : null), () => resolve(null));
+      });
       xhr.send();
+    });
+  }
+  async function fetchAll(url, headers) {
+    const rows = [];
+    let lastId = 0;
+    for (let pages = 0; pages < MAX_PAGES; pages++) {
+      const filter = lastId ? `&%24filter=${encodeURIComponent(`ID gt ${lastId}`)}` : "";
+      const page = await getPage(`${url}${filter}&%24orderby=${encodeURIComponent("ID asc")}&%24top=${PAGE_SIZE}`, headers);
+      if (!page) return { rows, complete: false, pages };
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) return { rows, complete: true, pages: pages + 1 };
+      const maxId = Math.max(...page.map((r) => Number(r.ID) || 0));
+      if (!(maxId > lastId)) return { rows, complete: false, pages: pages + 1 };
+      lastId = maxId;
     }
+    return { rows, complete: false, pages: MAX_PAGES };
   }
 
   function learnEmail(url) {
@@ -250,7 +283,7 @@
       this.addEventListener("load", () => {
         try {
           diag("request", { via: "xhr", items: ITEMS_RE.test(url), status: this.status });
-          if (!ITEMS_RE.test(url) || this.status < 200 || this.status >= 300) return;
+          if (this.__vbReplay || !ITEMS_RE.test(url) || this.status < 200 || this.status >= 300) return;
           // first successful list request from the app: use it as the template for the refresh
           if (/\/apis\/sharepointonline\//i.test(url) && this.__vbHeaders) {
             lastTemplate = { url, headers: this.__vbHeaders };
