@@ -638,7 +638,7 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   --pick-r: 0 0 0 0 transparent;
   --pick-t: 0 0 0 0 transparent;
   --pick-b: 0 0 0 0 transparent;
-  background-color: color-mix(in srgb, var(--pick-color) 9%, var(--surface));
+  background-color: color-mix(in srgb, var(--pick-color) 5%, var(--surface));
   box-shadow: inset var(--pick-t), inset var(--pick-b), inset var(--pick-l), inset var(--pick-r);
 }
 .day.picked.pick-l { --pick-l: 2px 0 0 var(--pick-color); }
@@ -648,8 +648,8 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 /* 위 주와 이어지는 칸은 주 사이 구분선을 덮어 끊김 없이 */
 .day.picked:not(.pick-t) { margin-top: -1px; }
 /* 그중 누른 날짜(오른쪽 상세에 보이는 날)는 조금 더 진하게 */
-.day.picked.selected { background-color: color-mix(in srgb, var(--pick-color) 20%, var(--surface)); }
-.day.picked:hover:not(.selected) { background-color: color-mix(in srgb, var(--pick-color) 14%, var(--surface)); }
+.day.picked.selected { background-color: color-mix(in srgb, var(--pick-color) 11%, var(--surface)); }
+.day.picked:hover:not(.selected) { background-color: color-mix(in srgb, var(--pick-color) 8%, var(--surface)); }
 /* public holidays (red days): hatched cell, kept under the selected / hover colors */
 .day.holiday {
   background-image: repeating-linear-gradient(
