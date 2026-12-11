@@ -33,6 +33,19 @@
     ["ed13b1cc-b5ff-4f5b-a210-bd286adc5f57", "HolidayDate,HolidayType,ID,Title"],
   ];
 
+  // Approval workflow lists: leave requests and cancellations that are still being approved.
+  // The leave history lists above only get rows once a request is fully approved.
+  // Doc: one row per approval document (status, requester); the form lists hold the dates, joined by DocID.
+  const WORKFLOW = {
+    doc: ["2ebbd600-f74c-40d0-9cdb-b6fccb389f7a", "ID,DocID,FormID,Status,CreatorName,CreatorEmail,CreatorDeptName,CurrentStepNo"],
+    forms: [
+      ["379bb76a-8947-43f9-ac53-584d3b023c32", "ID,DocID,TypeName,HalfType,StartDate,EndDate,MinusDay,CancelYN"], // 휴가신청서
+      ["20364543-3982-43ae-98aa-617770f20d7f", "ID,DocID,TypeName,HalfType,StartDate,EndDate,MinusDay,CancelYN"], // 휴가신청서-근속
+    ],
+    cancel: ["32ee6faf-3259-4234-8743-f09767f3efe0", "ID,DocID,TargetDocID,CancelVacationTypeName,CancelStartDate,CancelEndDate,CancelMinus"],
+  };
+  const PENDING_STATUS = "진행중";
+
   function post(msg) {
     try { window.postMessage({ __vacationBoard: true, ...msg }, "*"); } catch {}
   }
@@ -165,7 +178,7 @@
       return;
     }
     if (body.value.length === 0) return;
-    if ("RemainAnnualCount" in body.value[0]) { handleBalance(info.listId, body.value, via); return; }
+    if ("RemainAnnualCount" in body.value[0] && !("StartDate" in body.value[0])) { handleBalance(info.listId, body.value, via); return; }
     if (!emit(body.value, url, body["@odata.nextLink"], via)) {
       diag("parsed", { via, listId: info.listId, ok: true, kind: null, keys: Object.keys(body.value[0]).slice(0, 15) });
     }
@@ -207,13 +220,14 @@
     for (const [listId, kind] of Object.entries(BALANCE_LISTS)) {
       queries.push(`${base}${listId}/items?%24select=${encodeURIComponent(BALANCE_SELECT[kind])}`);
     }
-    let pending = queries.length;
+    let pending = queries.length + 1; // + the approval workflow lists
     let ok = 0;
     const done = () => {
       // small delay so the captured responses reach the extension before the window is closed
       if (--pending === 0) setTimeout(() => post({ kind: "refresh-done", ok, total: queries.length }), 1500);
     };
-    diag("replay", { count: queries.length });
+    diag("replay", { count: queries.length + 1 });
+    fetchWorkflow(base, headers).then((read) => { if (read) ok++; }).catch(() => {}).then(done);
     for (const url of queries) {
       fetchAll(url, headers).then(({ rows, complete, pages }) => {
         if (pages > 0) ok++;
@@ -257,6 +271,52 @@
       lastId = maxId;
     }
     return { rows, complete: false, pages: MAX_PAGES };
+  }
+
+  // Leave requests / cancellations still in approval, joined from the workflow lists.
+  // Posted as one snapshot, only when every list was read completely (otherwise the previous one stays).
+  async function fetchWorkflow(base, headers) {
+    const url = ([listId, select]) => `${base}${listId}/items?%24select=${encodeURIComponent(select)}`;
+    const [doc, cancel, ...forms] = await Promise.all(
+      [WORKFLOW.doc, WORKFLOW.cancel, ...WORKFLOW.forms].map((q) => fetchAll(url(q), headers)));
+    const lists = [doc, cancel, ...forms];
+    diag("replay-workflow", { counts: lists.map((l) => l.rows.length), complete: lists.map((l) => l.complete) });
+    if (!lists.every((l) => l.complete && l.pages > 0)) return false;
+
+    const s = (v) => (v == null ? "" : typeof v === "object" ? String(v.Value ?? "") : String(v)).trim();
+    const formByDoc = new Map();
+    for (const l of forms) for (const r of l.rows) if (r.DocID) formByDoc.set(s(r.DocID), r);
+    const cancelByDoc = new Map(cancel.rows.filter((r) => r.DocID).map((r) => [s(r.DocID), r]));
+
+    const items = [];
+    for (const d of doc.rows) {
+      if (s(d.Status) !== PENDING_STATUS) continue;
+      const docId = s(d.DocID);
+      const who = {
+        docId,
+        name: s(d.CreatorName),
+        email: s(d.CreatorEmail).toLowerCase(),
+        dept: s(d.CreatorDeptName),
+        step: d.CurrentStepNo ?? null,
+      };
+      const formId = s(d.FormID);
+      if (formId === "VacationCancel") {
+        const c = cancelByDoc.get(docId);
+        if (!c) continue;
+        const target = formByDoc.get(s(c.TargetDocID));
+        items.push({ ...who, kind: "cancel", targetDocId: s(c.TargetDocID),
+          type: s(c.CancelVacationTypeName) || s(target?.TypeName), half: s(target?.HalfType) || null,
+          start: c.CancelStartDate ?? null, end: c.CancelEndDate ?? null, days: c.CancelMinus ?? null });
+      } else if (/^Vacation/.test(formId)) {
+        const f = formByDoc.get(docId);
+        if (!f || s(f.CancelYN).toUpperCase() === "Y") continue;
+        items.push({ ...who, kind: "request", type: s(f.TypeName), half: s(f.HalfType) || null,
+          start: f.StartDate ?? null, end: f.EndDate ?? f.StartDate ?? null, days: f.MinusDay ?? null });
+      }
+    }
+    post({ kind: "pending", items });
+    diag("pending", { request: items.filter((i) => i.kind === "request").length, cancel: items.filter((i) => i.kind === "cancel").length });
+    return true;
   }
 
   function learnEmail(url) {

@@ -27,6 +27,19 @@
     return new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
   }
 
+  // 결재 상태: approved(최종 승인, 휴가 이력 리스트), pending(신청 결재중), cancel(취소 결재중)
+  const STATUS_LABEL = { pending: "결재중", cancel: "취소 결재중" };
+
+  // start~end(KST 날짜) 중 평일이면서 공휴일이 아닌 날
+  function businessDays(start, end, holidays) {
+    const out = [];
+    for (let cur = start, i = 0; cur <= end && i < 120; cur = addDays(cur, 1), i++) {
+      const dow = new Date(cur + "T00:00:00").getDay();
+      if (dow !== 0 && dow !== 6 && !holidays.has(cur)) out.push(cur);
+    }
+    return out;
+  }
+
   function normalize(store) {
     const entries = [];
     for (const [key, r] of Object.entries(store.vacations ?? {})) {
@@ -43,9 +56,9 @@
         half: val(r.HalfName) || null,
         date,
         period: val(r.Period),
+        status: "approved",
       });
     }
-    entries.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "ko"));
 
     const holidays = new Map();
     for (const r of Object.values(store.holidays ?? {})) {
@@ -56,6 +69,38 @@
       if (!list.some((h) => h.name === name)) list.push({ name, type: val(r.HolidayType) });
       holidays.set(date, list);
     }
+
+    // 결재 진행 중인 신청 / 취소 (결재 문서 리스트에서 수집)
+    const approvedAt = new Map(); // "email|date" -> approved entries
+    for (const e of entries) {
+      const k = `${e.email}|${e.date}`;
+      approvedAt.set(k, [...(approvedAt.get(k) ?? []), e]);
+    }
+    for (const p of store.pending?.items ?? []) {
+      const start = toKstDate(p.start);
+      const end = toKstDate(p.end) ?? start;
+      const name = val(p.name);
+      if (!start || !name) continue;
+      const email = val(p.email).toLowerCase();
+      const type = val(p.type) || "기타";
+      const half = val(p.half) || null;
+      const period = start === end ? start : `${start} ~ ${end}`;
+      for (const date of businessDays(start, end, holidays)) {
+        const same = approvedAt.get(`${email}|${date}`) ?? [];
+        if (p.kind === "cancel") {
+          // 취소하려는 승인 휴가를 '취소 결재중'으로 표시; 이력에 없으면 취소 건만 따로 표시
+          const hit = same.filter((e) => e.type === type || !type || type === "기타");
+          for (const e of (hit.length ? hit : same)) e.status = "cancel";
+          if (same.length) continue;
+          entries.push({ id: `cancel:${p.docId}:${date}`, name, dept: val(p.dept), email, type, half, date, period, status: "cancel" });
+        } else {
+          // 방금 최종 승인되어 이미 이력에 들어온 건은 중복 표시하지 않음
+          if (same.some((e) => e.type === type && (e.half ?? null) === half)) continue;
+          entries.push({ id: `pending:${p.docId}:${date}`, name, dept: val(p.dept), email, type, half, date, period, status: "pending" });
+        }
+      }
+    }
+    entries.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "ko"));
     return { entries, holidays, updatedAt: store.updatedAt ?? null };
   }
 
@@ -162,6 +207,7 @@
     query: "",
     depts: new Set(loadDepts()),
     hiddenTypes: new Set(),
+    showPending: loadShowPending(), // 결재 진행 중인 신청·취소도 표시
     expanded: new Map(),   // org-tree node open state (code -> bool); default when absent
     org: null,             // { company, nodes, byCode, children, roots, byName }
     data: { entries: [], holidays: new Map(), updatedAt: null },
@@ -174,6 +220,13 @@
   function loadDepts() {
     try { return JSON.parse(localStorage.getItem("vb.depts") || "[]"); } catch { return []; }
   }
+  function loadShowPending() {
+    try { return localStorage.getItem("vb.showPending") !== "0"; } catch { return true; }
+  }
+  function saveShowPending() {
+    try { localStorage.setItem("vb.showPending", state.showPending ? "1" : "0"); } catch {}
+  }
+
   function saveDepts() {
     try { localStorage.setItem("vb.depts", JSON.stringify([...state.depts])); } catch {}
   }
@@ -308,7 +361,7 @@
   }
 
   const MAX_LANES = Infinity; // show every lane, never collapse into "N more"
-  const pickKey = (sp) => `${sp.name}|${sp.dept}|${sp.start}`;
+  const pickKey = (sp) => `${sp.name}|${sp.dept}|${sp.status}|${sp.start}`;
 
   function addDays(dateStr, n) {
     const d = new Date(dateStr + "T00:00:00");
@@ -332,7 +385,7 @@
   function buildSpans(list, holidays) {
     const groups = new Map();
     for (const e of list) {
-      const key = `${e.name}|${e.dept}`;
+      const key = `${e.name}|${e.dept}|${e.status}`; // 결재 상태가 다르면 다른 일정
       const byDay = groups.get(key) ?? new Map();
       const parts = byDay.get(e.date) ?? [];
       const [f0, f1] = dayRange(e);
@@ -353,7 +406,7 @@
           cur.endsAt = endsAt;
         } else {
           const e = parts[0].e;
-          cur = { name: e.name, dept: e.dept, start: date, end: date, days: new Map([[date, parts]]), endsAt };
+          cur = { name: e.name, dept: e.dept, status: e.status, start: date, end: date, days: new Map([[date, parts]]), endsAt };
           spans.push(cur);
         }
       }
@@ -495,7 +548,8 @@
       const sp = seg.sp;
       const range = sp.start === sp.end ? sp.start : `${sp.start} ~ ${sp.end}`;
       const detail = [...sp.days].map(([date, parts]) => `${date.slice(5)} ${parts.map((p) => entryLabel(p.e)).join(", ")}`);
-      const title = `${sp.name} (${sp.dept}) ${range}\n${detail.join("\n")}`;
+      const statusLabel = STATUS_LABEL[sp.status] ?? null;
+      const title = `${statusLabel ? `[${statusLabel}] ` : ""}${sp.name} (${sp.dept}) ${range}\n${detail.join("\n")}`;
 
       // 이번 주 구간을 run(같은 성격의 휴가)과 사이에 낀 공휴일 단위 조각으로 나눔
       const pieces = [];
@@ -516,7 +570,7 @@
         const gap = !p.run;
         children.push(h("button", {
           type: "button",
-          class: ["bar", gap && "gap", contL && "cont-left", contR && "cont-right", sp === picked && "hover"].filter(Boolean).join(" "),
+          class: ["bar", statusLabel && `st-${sp.status}`, gap && "gap", contL && "cont-left", contR && "cont-right", sp === picked && "hover"].filter(Boolean).join(" "),
           "data-span": sp.id,
           style: {
             "--type-color": gap ? GAP_COLOR : typeColor(p.run.type),
@@ -536,6 +590,7 @@
           },
         },
           p === namePiece ? h("span", { class: "chip-name" }, sp.name) : null,
+          p === namePiece && statusLabel ? h("span", { class: "chip-status" }, sp.status === "cancel" ? "취소중" : "결재중") : null,
           p.run && lastPiece.get(p.run) === p ? h("span", { class: "chip-type" }, p.run.label) : null,
         ));
       });
@@ -684,7 +739,12 @@
   app.replaceChildren(accessEl, layoutEl);
 
   function render() {
-    const { entries, holidays, updatedAt } = state.data;
+    const { holidays, updatedAt } = state.data;
+    const hasPending = state.data.entries.some((e) => e.status !== "approved");
+    // 결재중 숨김: 신청 결재중은 빼고, 취소 결재중은 원래(승인) 휴가로 표시
+    const entries = state.showPending ? state.data.entries
+      : state.data.entries.filter((e) => e.status !== "pending" && !e.id.startsWith("cancel:"))
+          .map((e) => (e.status === "cancel" ? { ...e, status: "approved" } : e));
     const weeks = monthGrid(state.year, state.month);
     const from = ymd(weeks[0][0]);
     const to = ymd(weeks[weeks.length - 1][4]);
@@ -742,7 +802,15 @@
               if (state.hiddenTypes.has(t)) state.hiddenTypes.delete(t); else state.hiddenTypes.add(t);
               render();
             },
-          }, h("span", { class: "swatch" }), t)))
+          }, h("span", { class: "swatch" }), t)),
+          hasPending
+            ? h("button", {
+                type: "button", class: "legend-item legend-pending",
+                "aria-pressed": String(state.showPending),
+                title: "결재가 진행 중인 휴가 신청·취소를 함께 표시",
+                onclick: () => { state.showPending = !state.showPending; saveShowPending(); render(); },
+              }, h("span", { class: "swatch" }), "결재중")
+            : null)
       : null;
 
     const spans = buildSpans(matched, holidays);
@@ -762,9 +830,10 @@
       selEntries.length === 0
         ? h("p", { class: "empty" }, "이 날은 휴가자가 없습니다.")
         : h("ul", { class: "detail-list" },
-            selEntries.map((e) => h("li", { style: { "--type-color": typeColor(e.type) } },
+            selEntries.map((e) => h("li", { class: e.status !== "approved" ? `st-${e.status}` : null, style: { "--type-color": typeColor(e.type) } },
               h("div", { class: "detail-main" },
-                h("span", { class: "detail-name" }, e.name),
+                h("span", { class: "detail-name" }, e.name,
+                  STATUS_LABEL[e.status] ? h("span", { class: "detail-status" }, STATUS_LABEL[e.status]) : null),
                 h("span", { class: "detail-type" }, entryLabel(e))),
               h("div", { class: "detail-sub" },
                 h("span", {}, e.dept),
@@ -1084,7 +1153,7 @@
   }
 
   async function load() {
-    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh"]);
+    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending"]);
     state.orgRefresh = store.orgRefresh ?? null;
     state.refresh = store.refresh ?? null;
     state.balance = store.balance ?? null;

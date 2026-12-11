@@ -200,6 +200,11 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       balances[p.balanceKind] = { rows: p.rows, at: Date.now() };
       await chrome.storage.local.set({ balances });
     }).catch((err) => console.error(err));
+  } else if (msg.type === "pending") {
+    // leave requests / cancellations still in approval: replaced as a whole snapshot
+    queue = queue.then(() => chrome.storage.local.set({
+      pending: { items: msg.payload.items ?? [], at: Date.now() },
+    })).catch((err) => console.error(err));
   } else if (msg.type === "orgtree") {
     // org chart: keep department structure only (replace with latest)
     queue = queue.then(() => chrome.storage.local.set({
