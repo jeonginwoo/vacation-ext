@@ -103,7 +103,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* month navigation: plain text buttons above the calendar's top-right corner */
 .nav-buttons { display: flex; align-items: center; gap: 2px; flex: none; }
-.nav-buttons button {
+.nav-buttons > button {
   min-width: 28px;
   height: 28px;
   padding: 0 8px;
@@ -114,11 +114,11 @@ button, input, select { font: inherit; color: inherit; }
   font-size: 13px;
   cursor: pointer;
 }
-.nav-buttons button:nth-child(2) { font-weight: 600; color: var(--ink); }
+.nav-buttons > button:not(.nav-arrow) { font-weight: 600; color: var(--ink); }
 /* arrows are SVG icons, so they sit exactly in the middle (text glyphs ride low on the baseline) */
 .nav-buttons .nav-arrow { padding: 0; }
 .nav-buttons .nav-arrow svg { width: 18px; height: 18px; }
-.nav-buttons button:hover { color: var(--ink); background: color-mix(in srgb, var(--line) 60%, transparent); }
+.nav-buttons > button:hover { color: var(--ink); background: color-mix(in srgb, var(--line) 60%, transparent); }
 
 .month-count { margin: 0; color: var(--ink-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 
@@ -160,7 +160,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 /* own remaining leave: small text to the right of the leave-type checkboxes */
-.balance { display: flex; align-items: baseline; gap: 10px; margin-left: auto; }
+/* sits left of the month navigation, split off by a thin line */
+.balance { display: flex; align-items: center; gap: 10px; margin-right: 6px; padding-right: 8px; border-right: 1px solid var(--line); }
 .balance[hidden] { display: none; }
 .balance-item {
   display: inline-flex;
@@ -186,8 +187,6 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .balance-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--line) 60%, transparent); }
-/* the button sits at the right edge: anchor its tooltip to the right */
-.balance-btn[data-tip]::after { left: auto !important; right: 0; transform: none !important; }
 .balance-btn:disabled { cursor: default; }
 .balance-label { color: var(--ink-soft); }
 

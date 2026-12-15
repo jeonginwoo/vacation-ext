@@ -193,10 +193,12 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       await chrome.storage.local.set({ balance });
     }).catch((err) => console.error(err));
   } else if (msg.type === "balances") {
-    // everyone's leave balance (annual / longService), replaced as a snapshot per list
+    // everyone's leave balance (annual / longService), replaced as a snapshot per list;
+    // kept only while the `all` flag is on (chrome.storage.local.set({ all: true }))
     const p = msg.payload;
     queue = queue.then(async () => {
-      const { balances = {} } = await chrome.storage.local.get("balances");
+      const { all, balances = {} } = await chrome.storage.local.get(["all", "balances"]);
+      if (all !== true) return;
       balances[p.balanceKind] = { rows: p.rows, at: Date.now() };
       await chrome.storage.local.set({ balances });
     }).catch((err) => console.error(err));
@@ -217,6 +219,19 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   } else if (msg.type === "diag") {
     queue = queue.then(() => recordDiag(msg.payload)).catch((err) => console.error(err));
   }
+});
+
+// everyone's leave balance is kept only while the `all` flag is on: drop it when the flag is off
+// (checked on startup too, for data saved before the flag existed)
+function dropBalancesUnlessAll() {
+  queue = queue.then(async () => {
+    const { all } = await chrome.storage.local.get("all");
+    if (all !== true) await chrome.storage.local.remove("balances");
+  }).catch((err) => console.error(err));
+}
+dropBalancesUnlessAll();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && "all" in changes) dropBalancesUnlessAll();
 });
 
 chrome.action.onClicked.addListener(() => {

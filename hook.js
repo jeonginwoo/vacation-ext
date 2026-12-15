@@ -214,6 +214,7 @@
   function replay(templateUrl, headers, force = false) {
     if (replayed && !force) return;
     replayed = true;
+    learnEmailFromHeaders(headers); // before the balance lists come back
     const base = templateUrl.slice(0, templateUrl.indexOf("/tables/") + "/tables/".length);
     const queries = REFRESH_QUERIES.map(([listId, select]) => `${base}${listId}/items?%24select=${encodeURIComponent(select)}`);
     // leave balances of everyone (same lists the app loads on its leave screen)
@@ -317,6 +318,29 @@
     post({ kind: "pending", items });
     diag("pending", { request: items.filter((i) => i.kind === "request").length, cancel: items.filter((i) => i.kind === "cancel").length });
     return true;
+  }
+
+  // The app's own requests carry the signed-in user's token: read the account (upn) from its
+  // payload so the user's own balance is found without opening the leave screen. Only the claim
+  // is read; the token itself is not stored or sent anywhere.
+  function learnEmailFromHeaders(headers) {
+    if (ownEmail || !headers) return;
+    try {
+      const auth = Object.entries(headers).find(([k]) => k.toLowerCase() === "authorization")?.[1];
+      const jwt = String(auth ?? "").replace(/^Bearer\s+/i, "").split(".")[1];
+      if (!jwt) return;
+      const b64 = jwt.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(jwt.length / 4) * 4, "=");
+      const bin = atob(b64);
+      const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+      const email = [claims.upn, claims.preferred_username, claims.email, claims.unique_name]
+        .find((v) => typeof v === "string" && /^[^@\s]+@[^@\s]+$/.test(v));
+      if (!email) { diag("me", { from: "token", found: false }); return; }
+      ownEmail = email.toLowerCase();
+      post({ kind: "me", email: ownEmail });
+      diag("me", { from: "token", found: true });
+    } catch {
+      diag("me", { from: "token", found: false });
+    }
   }
 
   function learnEmail(url) {

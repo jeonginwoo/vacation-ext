@@ -653,7 +653,10 @@
       // department selection belongs to the collected org chart, so reset it too
       state.depts.clear();
       saveDepts();
+      // the `all` flag is a setting, not collected data: keep it
+      const { all } = await chrome.storage.local.get("all");
       await chrome.storage.local.clear();
+      if (all !== undefined) await chrome.storage.local.set({ all });
     },
   });
   // Theme switch: collapsed it is one button showing the current theme; clicking it splits that
@@ -699,6 +702,7 @@
   balanceEl.append(balanceBtn);
   // month navigation, placed just above the calendar's top-right corner
   const navEl = h("div", { class: "nav-buttons" },
+    balanceEl, // own remaining leave, left of the month navigation
     iconButton("prev", "이전 달", { class: "nav-arrow", onclick: () => move(-1) }),
     h("button", {
       type: "button",
@@ -722,8 +726,8 @@
     h("div", { class: "calendar-head-left" }, titleEl, metaEl),
     navEl,
   );
-  // leave-type checkboxes, with the user's own remaining leave shown small on the right
-  const legendWrap = h("div", { class: "legend-wrap" }, legendSlot, balanceEl);
+  // leave-type checkboxes
+  const legendWrap = h("div", { class: "legend-wrap" }, legendSlot);
   // The layout and the head row stay mounted; only the sidebar / calendar / detail panels are swapped
   // on each render, so the search input is never detached while typing.
   let sideEl = h("aside", { class: "org" });
@@ -987,7 +991,8 @@
     if (b.annual) parts.push(item(b.annual, "annual"));
     // long-service leave only when the user actually has some
     if (b.longService && (b.longService.total ?? 0) > 0) parts.push(item(b.longService, "long", "근속"));
-    const hasEveryone = (state.balances?.annual?.rows?.length ?? 0) > 0;
+    // everyone's balance only with the `all` flag on (chrome.storage.local.set({ all: true }))
+    const hasEveryone = state.all && (state.balances?.annual?.rows?.length ?? 0) > 0;
     balanceBtn.replaceChildren(...parts);
     balanceBtn.disabled = !hasEveryone;
     balanceBtn.dataset.tip = hasEveryone ? "전체 연차 현황 보기" : "내 잔여 연차";
@@ -1207,11 +1212,13 @@
   }
 
   async function load() {
-    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending"]);
+    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending", "all"]);
     state.orgRefresh = store.orgRefresh ?? null;
     state.refresh = store.refresh ?? null;
     state.balance = store.balance ?? null;
-    state.balances = store.balances ?? null;
+    state.all = store.all === true;
+    state.balances = state.all ? store.balances ?? null : null;
+    if (!state.all && popup.open) closePopup();
     state.me = store.me ?? null;
     state.org = buildOrg(store.orgTree);
     state.data = normalize(store);
