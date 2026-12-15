@@ -125,19 +125,24 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function monthGrid(year, month) {
+  function monthGrid(year, month, withWeekend) {
     const first = new Date(year, month, 1);
     const last = new Date(year, month + 1, 0);
-    const start = new Date(year, month, 1 - ((first.getDay() + 6) % 7));
-    const end = new Date(year, month + 1, (7 - last.getDay()) % 7);
+    // 주말을 보이면 일요일부터 토요일까지, 숨기면 월요일부터 (토·일은 아래에서 잘라냄)
+    const start = withWeekend
+      ? new Date(year, month, 1 - first.getDay())
+      : new Date(year, month, 1 - ((first.getDay() + 6) % 7));
+    const end = withWeekend
+      ? new Date(year, month + 1, 6 - last.getDay())
+      : new Date(year, month + 1, (7 - last.getDay()) % 7);
     const weeks = [];
     for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
       if (!weeks.length || weeks[weeks.length - 1].length === 7) weeks.push([]);
       weeks[weeks.length - 1].push(new Date(d));
     }
-    // 토·일은 빼고, 평일 중 이번 달 날짜가 하나도 없는 주는 제외
+    // 주말을 숨기면 토·일은 빼고, (보이는) 날짜 중 이번 달 날짜가 하나도 없는 주는 제외
     return weeks
-      .map((w) => w.slice(0, 5))
+      .map((w) => (withWeekend ? w : w.slice(0, 5)))
       .filter((w) => w.some((d) => d.getMonth() === month));
   }
 
@@ -217,15 +222,17 @@
 
   const now = new Date();
   const today = ymd(now);
+  const showWeekend = loadShowWeekend();
   const state = {
     year: now.getFullYear(),
     month: now.getMonth(),
-    selected: toWeekday(today),
+    selected: showWeekend ? today : toWeekday(today),
     pick: null,            // 막대를 눌러 고른 일정 (`이름|부서|시작일`); 그 일정의 날짜 전체를 강조
     query: "",
     depts: new Set(loadDepts()),
     hiddenTypes: new Set(),
     showPending: loadShowPending(), // 결재 진행 중인 신청·취소도 표시
+    showWeekend,           // 토·일 열도 표시
     expanded: new Map(),   // org-tree node open state (code -> bool); default when absent
     org: null,             // { company, nodes, byCode, children, roots, byName }
     data: { entries: [], holidays: new Map(), updatedAt: null },
@@ -240,6 +247,12 @@
   }
   function loadShowPending() {
     try { return localStorage.getItem("vb.showPending") !== "0"; } catch { return true; }
+  }
+  function loadShowWeekend() {
+    try { return localStorage.getItem("vb.showWeekend") === "1"; } catch { return false; }
+  }
+  function saveShowWeekend() {
+    try { localStorage.setItem("vb.showWeekend", state.showWeekend ? "1" : "0"); } catch {}
   }
   function saveShowPending() {
     try { localStorage.setItem("vb.showPending", state.showPending ? "1" : "0"); } catch {}
@@ -497,12 +510,12 @@
     const lanes = [];
     for (const seg of segs) {
       let lane = lanes.findIndex((occ) => occ.slice(seg.s, seg.e + 1).every((x) => !x));
-      if (lane < 0) { lane = lanes.length; lanes.push(Array(5).fill(false)); }
+      if (lane < 0) { lane = lanes.length; lanes.push(Array(week.length).fill(false)); }
       for (let i = seg.s; i <= seg.e; i++) lanes[lane][i] = true;
       seg.lane = lane;
     }
     const shownLanes = Math.min(lanes.length, MAX_LANES);
-    const hiddenPerDay = Array(5).fill(0);
+    const hiddenPerDay = Array(week.length).fill(0);
     for (const seg of segs) {
       if (seg.lane < MAX_LANES) continue;
       for (let i = seg.s; i <= seg.e; i++) hiddenPerDay[i] += 1;
@@ -524,6 +537,8 @@
         key === today && "today",
         key === state.selected && "selected",
         hol && "holiday",
+        d.getDay() === 6 && "sat",
+        d.getDay() === 0 && "sun",
         pick && "picked",
         // 고른 날짜들을 한 덩어리로: 이웃 칸(좌·우, 위·아래 주의 같은 요일)이 같은 일정이 아닌 쪽에만 테두리
         pick && !(i > 0 && inPick(keys[i - 1])) && "pick-l",
@@ -702,13 +717,26 @@
   balanceEl.append(balanceBtn);
   // month navigation, placed just above the calendar's top-right corner
   const legendSlot = h("span", { class: "legend-slot" });
+  // show / hide the Saturday and Sunday columns (kept across visits)
+  const weekendBtn = h("button", {
+    type: "button", class: "legend-item weekend-toggle",
+    title: "토·일요일 칸을 함께 표시",
+    onclick: () => {
+      state.showWeekend = !state.showWeekend;
+      saveShowWeekend();
+      // hiding the weekend while a Saturday/Sunday is selected: move the selection to the next Monday
+      if (!state.showWeekend) state.selected = toWeekday(state.selected);
+      render();
+    },
+  }, h("span", { class: "swatch" }), h("span", { class: "legend-label" }, "주말"));
   const navEl = h("div", { class: "nav-buttons" },
     legendSlot, // leave-type filter, left of the month navigation
+    weekendBtn,
     iconButton("prev", "이전 달", { class: "nav-arrow", onclick: () => move(-1) }),
     h("button", {
       type: "button",
       onclick: () => {
-        state.year = now.getFullYear(); state.month = now.getMonth(); state.selected = toWeekday(today); state.pick = null;
+        state.year = now.getFullYear(); state.month = now.getMonth(); state.selected = state.showWeekend ? today : toWeekday(today); state.pick = null;
         calAutoTop = calEl.scrollTop; // even within the same month, bring today's week back up
         render();
       },
@@ -803,9 +831,9 @@
     const entries = state.showPending ? state.data.entries
       : state.data.entries.filter((e) => e.status !== "pending" && !e.id.startsWith("cancel:"))
           .map((e) => (e.status === "cancel" ? { ...e, status: "approved" } : e));
-    const weeks = monthGrid(state.year, state.month);
+    const weeks = monthGrid(state.year, state.month, state.showWeekend);
     const from = ymd(weeks[0][0]);
-    const to = ymd(weeks[weeks.length - 1][4]);
+    const to = ymd(weeks[weeks.length - 1].at(-1));
 
     const depts = [...new Set(entries.map((e) => e.dept).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
     const types = [...new Set(entries.map((e) => e.type))].sort((a, b) => a.localeCompare(b, "ko"));
@@ -829,6 +857,7 @@
 
 
     // update the persistent top bar in place (the search input itself is never replaced)
+    weekendBtn.setAttribute("aria-pressed", String(state.showWeekend));
     titleEl.replaceChildren(`${state.year}년 `, h("strong", {}, `${state.month + 1}월`));
     if (searchInput.value !== state.query) searchInput.value = state.query;
     renderBalance();
@@ -872,9 +901,10 @@
       : null;
 
     const spans = buildSpans(matched, holidays);
-    const calendar = h("section", { class: "calendar", "aria-label": "월간 휴가 캘린더" },
+    const days = state.showWeekend ? DAY_NAMES : WEEKDAYS; // 주말을 보이면 일~토
+    const calendar = h("section", { class: "calendar", "aria-label": "월간 휴가 캘린더", style: { "--cols": String(days.length) } },
       h("div", { class: "weekday-row" },
-        WEEKDAYS.map((w) => h("div", { class: "weekday" }, w))),
+        days.map((w, i) => h("div", { class: ["weekday", state.showWeekend && i === 0 && "sun", state.showWeekend && i === 6 && "sat"].filter(Boolean).join(" ") }, w))),
       weeks.map((week) => renderWeek(week, spans, byDate, holidays)),
     );
 

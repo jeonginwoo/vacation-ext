@@ -643,7 +643,7 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 
 .weekday-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
 }
 .weekday {
   padding: 8px 10px;
@@ -652,11 +652,11 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   border-bottom: 1px solid var(--line);
 }
 
-/* One week = 5-column grid. Row 1 holds the dates; each row below is a lane of leave bars
+/* One week = 5-column grid (7 with the weekend shown). Row 1 holds the dates; each row below is a lane of leave bars
    that can span several columns. */
 .week {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
   row-gap: 3px;
   min-height: 118px;
   padding-bottom: 6px;
@@ -673,6 +673,11 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   cursor: pointer;
 }
 .day.first { border-left: 0; }
+/* Saturday / Sunday (only when the weekend is shown): faintly shaded, like days off */
+.day.sat, .day.sun { background-color: color-mix(in srgb, var(--line) 30%, transparent); }
+.weekday.sat, .day-head.sat .day-num { color: var(--accent); }
+.weekday.sun, .day-head.sun .day-num { color: var(--holiday); }
+.day-head.today.sat .day-num, .day-head.today.sun .day-num { color: var(--surface); }
 .day.selected { background-color: var(--selected); box-shadow: inset 0 0 0 2px var(--ink-soft); }
 .day:hover:not(.selected):not(.picked) { background-color: color-mix(in srgb, var(--selected) 50%, transparent); }
 /* 막대를 눌러 고른 일정: 연속된 휴가일 전체를 한 덩어리로 묶어, 날마다 그날 휴가 구분의 색으로 표시.
@@ -789,6 +794,7 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   background: color-mix(in srgb, var(--type-color) 14%, var(--surface));
 }
 .bar.st-cancel .chip-status { color: var(--holiday); background: color-mix(in srgb, var(--holiday) 12%, var(--surface)); }
+.weekend-toggle { margin-right: 6px; --type-color: var(--ink-soft); }
 .legend-pending .swatch { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-soft); border: 1px dashed transparent; }
 .legend-pending[aria-pressed="true"] .swatch { box-shadow: none; border: 1.5px dashed var(--ink-soft); }
 .detail-list li.st-pending, .detail-list li.st-cancel { border-left-style: dashed; }
