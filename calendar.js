@@ -9,6 +9,21 @@
     ["공가", "#C27C0E"], ["경조", "#C2456B"], ["연차", "#2F64D6"],
   ];
 
+  /* ---------- 테마 ----------
+     "system" follows the browser/OS; "light"/"dark" are forced via data-theme on <html>.
+     Applied before the first render so the page does not flash in the wrong palette. */
+  const THEMES = ["system", "light", "dark"];
+  const THEME_LABELS = { system: "시스템 설정", light: "라이트", dark: "다크" };
+  function loadTheme() {
+    try { const t = localStorage.getItem("vb.theme"); return THEMES.includes(t) ? t : "system"; } catch { return "system"; }
+  }
+  function applyTheme(theme) {
+    if (theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }
+  let theme = loadTheme();
+  applyTheme(theme);
+
   /* ---------- 데이터 정규화 ---------- */
 
   // SharePoint 커넥터는 선택 필드를 {Value: "..."} 객체로 줄 때가 있습니다.
@@ -186,6 +201,9 @@
     prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
     next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+    system: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+    light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>',
+    dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
   };
   function iconButton(icon, tip, props = {}) {
@@ -638,7 +656,43 @@
       await chrome.storage.local.clear();
     },
   });
-  metaEl.append(collectedEl, refreshBtn, failedEl, clearDataBtn);
+  // Theme switch: collapsed it is one button showing the current theme; clicking it splits that
+  // button into the three choices (system / light / dark) in place, and picking one merges them back.
+  const themeEl = h("span", { class: "theme-switch", role: "group", "aria-label": "테마" });
+  const themeOpts = THEMES.map((t) => iconButton(t, THEME_LABELS[t], {
+    class: "theme-opt",
+    onclick: (ev) => {
+      ev.stopPropagation();
+      if (!themeEl.classList.contains("open")) { setThemeOpen(true); return; }
+      theme = t;
+      try { localStorage.setItem("vb.theme", theme); } catch {}
+      applyTheme(theme);
+      setThemeOpen(false);
+    },
+  }));
+  themeEl.append(...themeOpts);
+  function setThemeOpen(open) {
+    themeEl.classList.toggle("open", open);
+    themeOpts.forEach((btn, i) => {
+      const t = THEMES[i], current = t === theme;
+      btn.classList.toggle("current", current);
+      btn.setAttribute("aria-pressed", String(current));
+      // collapsed: only the current one is visible / focusable
+      btn.tabIndex = open || current ? 0 : -1;
+      const tip = open ? THEME_LABELS[t] : `테마: ${THEME_LABELS[t]}`;
+      btn.setAttribute("aria-label", tip);
+      btn.dataset.tip = tip;
+    });
+    if (open) themeOpts[THEMES.indexOf(theme)].focus();
+  }
+  setThemeOpen(false);
+  document.addEventListener("click", (ev) => {
+    if (themeEl.classList.contains("open") && !themeEl.contains(ev.target)) setThemeOpen(false);
+  });
+  themeEl.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && themeEl.classList.contains("open")) { ev.stopPropagation(); setThemeOpen(false); }
+  });
+  metaEl.append(collectedEl, refreshBtn, failedEl, clearDataBtn, themeEl);
   const balanceEl = h("div", { class: "balance", "aria-live": "polite" });
   // own remaining leave; clicking opens everyone's leave status (built once, updated in renderBalance)
   const balanceBtn = h("button", { type: "button", class: "balance-btn", onclick: () => openPopup() });
