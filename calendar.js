@@ -701,8 +701,9 @@
   const balanceBtn = h("button", { type: "button", class: "balance-btn", onclick: () => openPopup() });
   balanceEl.append(balanceBtn);
   // month navigation, placed just above the calendar's top-right corner
+  const legendSlot = h("span", { class: "legend-slot" });
   const navEl = h("div", { class: "nav-buttons" },
-    balanceEl, // own remaining leave, left of the month navigation
+    legendSlot, // leave-type filter, left of the month navigation
     iconButton("prev", "이전 달", { class: "nav-arrow", onclick: () => move(-1) }),
     h("button", {
       type: "button",
@@ -714,11 +715,10 @@
     }, "오늘"),
     iconButton("next", "다음 달", { class: "nav-arrow", onclick: () => move(1) }),
   );
-  const legendSlot = h("span", { class: "legend-slot" });
   // Row above the three panels:
   //   above the org chart  -> search
-  //   above the calendar   -> month title + collection status (left), month navigation (right)
-  //   above the day detail -> leave-type checkboxes
+  //   above the calendar   -> month title + collection status (left), leave-type filter + month navigation (right)
+  //   above the day detail -> own remaining leave
   const searchIcon = h("span", { class: "search-icon" });
   searchIcon.innerHTML = ICONS.search;
   const searchWrap = h("div", { class: "search-wrap" }, searchIcon, searchInput);
@@ -726,8 +726,8 @@
     h("div", { class: "calendar-head-left" }, titleEl, metaEl),
     navEl,
   );
-  // leave-type checkboxes
-  const legendWrap = h("div", { class: "legend-wrap" }, legendSlot);
+  // the user's own remaining leave, shown small on the right above the day detail
+  const legendWrap = h("div", { class: "legend-wrap" }, balanceEl);
   // The layout and the head row stay mounted; only the sidebar / calendar / detail panels are swapped
   // on each render, so the search input is never detached while typing.
   let sideEl = h("aside", { class: "org" });
@@ -860,14 +860,14 @@
               if (state.hiddenTypes.has(t)) state.hiddenTypes.delete(t); else state.hiddenTypes.add(t);
               render();
             },
-          }, h("span", { class: "swatch" }), t)),
+          }, h("span", { class: "swatch" }), h("span", { class: "legend-label" }, t))),
           hasPending
             ? h("button", {
                 type: "button", class: "legend-item legend-pending",
                 "aria-pressed": String(state.showPending),
                 title: "결재가 진행 중인 휴가 신청·취소를 함께 표시",
                 onclick: () => { state.showPending = !state.showPending; saveShowPending(); render(); },
-              }, h("span", { class: "swatch" }), "결재중")
+              }, h("span", { class: "swatch" }), h("span", { class: "legend-label" }, "결재중"))
             : null)
       : null;
 

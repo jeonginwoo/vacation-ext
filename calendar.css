@@ -160,8 +160,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 /* own remaining leave: small text to the right of the leave-type checkboxes */
-/* sits left of the month navigation, split off by a thin line */
-.balance { display: flex; align-items: center; gap: 10px; margin-right: 6px; padding-right: 8px; border-right: 1px solid var(--line); }
+.balance { display: flex; align-items: baseline; gap: 10px; margin-left: auto; }
 .balance[hidden] { display: none; }
 .balance-item {
   display: inline-flex;
@@ -187,6 +186,8 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .balance-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--line) 60%, transparent); }
+/* the button sits at the right edge: anchor its tooltip to the right */
+.balance-btn[data-tip]::after { left: auto !important; right: 0; transform: none !important; }
 .balance-btn:disabled { cursor: default; }
 .balance-label { color: var(--ink-soft); }
 
@@ -432,6 +433,8 @@ th.num .sort-btn { justify-content: flex-end; }
 
 /* legend (also a type filter) */
 .legend { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+/* inside the month navigation, left of the arrows */
+.nav-buttons .legend { margin-right: 10px; }
 
 /* row above the panels: search | month title + status ... navigation | leave-type checkboxes */
 .search-wrap {
@@ -494,7 +497,9 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   cursor: pointer;
 }
 .legend-item:hover { background: color-mix(in srgb, var(--line) 60%, transparent); }
-.legend-item .swatch { width: 11px; height: 11px; border-radius: 3px; background: var(--type-color); }
+.legend-item .swatch { flex: none; width: 11px; height: 11px; border-radius: 3px; background: var(--type-color); }
+/* trim the font's uneven top/bottom space so the text's visible height is centered next to the swatch */
+.legend-label { line-height: 1; text-box: trim-both cap alphabetic; }
 .legend-item[aria-pressed="false"] { color: var(--ink-faint); }
 .legend-item[aria-pressed="false"] .swatch { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-faint); }
 
