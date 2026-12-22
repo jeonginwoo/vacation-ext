@@ -42,6 +42,35 @@
     return new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
   }
 
+  /* ---------- 법정공휴일 (holidays-kr) ----------
+     { "2027": { "2027-01-01": ["1월 1일"], ... }, ... }
+     Downloaded about once a day and kept in storage. */
+  const HOLIDAYS_URL = "https://holidays.hyunbin.page/basic.json";
+  const HOLIDAYS_STALE_MS = 24 * 60 * 60_000;
+
+  function isHolidayData(data) {
+    const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+    return isObject(data) && Object.keys(data).length > 0 && Object.entries(data).every(([year, days]) =>
+      /^\d{4}$/.test(year) && isObject(days) && Object.entries(days).every(([date, names]) =>
+        /^\d{4}-\d{2}-\d{2}$/.test(date) && Array.isArray(names) && names.length > 0 && names.every((n) => typeof n === "string")));
+  }
+
+  async function refreshPublicHolidays() {
+    const { publicHolidays } = await chrome.storage.local.get("publicHolidays");
+    if (publicHolidays && Date.now() - publicHolidays.at < HOLIDAYS_STALE_MS) return;
+    try {
+      const res = await fetch(HOLIDAYS_URL, {
+        cache: "no-cache", credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!isHolidayData(data)) throw new Error("unexpected format");
+      await chrome.storage.local.set({ publicHolidays: { data, at: Date.now() } });
+    } catch (err) {
+      console.warn("holidays-kr:", err); // 저장된 데이터가 있으면 계속 쓰고, 다음에 열 때 다시 시도
+    }
+  }
+
   // 결재 상태: approved(최종 승인, 휴가 이력 리스트), pending(신청 결재중), cancel(취소 결재중)
   const STATUS_LABEL = { pending: "결재중", cancel: "취소 결재중" };
 
@@ -55,7 +84,7 @@
     return out;
   }
 
-  function normalize(store) {
+  function normalize(store, publicHolidays) {
     const entries = [];
     for (const [key, r] of Object.entries(store.vacations ?? {})) {
       const name = val(r.UserName);
@@ -83,6 +112,18 @@
       const name = val(r.Title) || val(r.HolidayType);
       if (!list.some((h) => h.name === name)) list.push({ name, type: val(r.HolidayType) });
       holidays.set(date, list);
+    }
+    // 법정공휴일이 아닌 날은 회사 휴일(공동연차 등)로 따로 표시.
+    // 그 해 법정공휴일 데이터가 아직 없으면 구분할 수 없으므로 공휴일로 둠
+    for (const [date, list] of holidays) {
+      const days = publicHolidays[date.slice(0, 4)];
+      if (days && !days[date]) for (const x of list) x.company = true;
+    }
+    // 회사 리스트에 없는 날짜는 법정공휴일(holidays-kr)로 채움. 같은 날짜는 회사 리스트의 이름을 씀
+    for (const days of Object.values(publicHolidays)) {
+      for (const [date, names] of Object.entries(days)) {
+        if (!holidays.has(date)) holidays.set(date, names.map((name) => ({ name, type: "공휴일" })));
+      }
     }
 
     // 결재 진행 중인 신청 / 취소 (결재 문서 리스트에서 수집)
@@ -537,6 +578,7 @@
         key === today && "today",
         key === state.selected && "selected",
         hol && "holiday",
+        hol?.[0].company && "company",
         d.getDay() === 6 && "sat",
         d.getDay() === 0 && "sun",
         pick && "picked",
@@ -672,6 +714,7 @@
       const { all } = await chrome.storage.local.get("all");
       await chrome.storage.local.clear();
       if (all !== undefined) await chrome.storage.local.set({ all });
+      refreshPublicHolidays(); // 공휴일은 수집한 휴가 데이터가 아니므로 바로 다시 받음
     },
   });
   // Theme switch: collapsed it is one button showing the current theme; clicking it splits that
@@ -914,7 +957,7 @@
     const detail = h("aside", { class: "detail", "aria-live": "polite" },
       h("h2", {}, `${Number(sel.slice(5, 7))}월 ${Number(sel.slice(8, 10))}일`,
         h("span", { class: "detail-weekday" }, `${DAY_NAMES[new Date(sel + "T00:00:00").getDay()]}요일`)),
-      selHol ? h("p", { class: "detail-holiday" }, selHol.map((x) => x.name).join(", ")) : null,
+      selHol ? h("p", { class: `detail-holiday${selHol[0].company ? " company" : ""}` }, selHol.map((x) => x.name).join(", ")) : null,
       selEntries.length === 0
         ? h("p", { class: "empty" }, "이 날은 휴가자가 없습니다.")
         : h("ul", { class: "detail-list" },
@@ -1242,7 +1285,7 @@
   }
 
   async function load() {
-    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending", "all"]);
+    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending", "all", "publicHolidays"]);
     state.orgRefresh = store.orgRefresh ?? null;
     state.refresh = store.refresh ?? null;
     state.balance = store.balance ?? null;
@@ -1251,7 +1294,7 @@
     if (!state.all && popup.open) closePopup();
     state.me = store.me ?? null;
     state.org = buildOrg(store.orgTree);
-    state.data = normalize(store);
+    state.data = normalize(store, store.publicHolidays?.data ?? {});
     state.diag = store.diag ?? null;
     render();
     renderPopup();
@@ -1268,5 +1311,5 @@
   chrome.storage.onChanged.addListener((_changes, area) => { if (area === "local") load(); });
 
   checkAccess();
-  load().then(() => { maybeAutoRefresh(); maybeAutoRefreshOrg(); });
+  load().then(() => { maybeAutoRefresh(); maybeAutoRefreshOrg(); refreshPublicHolidays(); });
 })();
