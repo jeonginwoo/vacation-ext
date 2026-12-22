@@ -1,5 +1,5 @@
 // Merges captured data into chrome.storage.local.
-// Layout: { vacations: { "<listId>:<ID>": {...fields} }, holidays: {...}, publicHolidays: { data, at }, orgTree, refresh, updatedAt }
+// Layout: { vacations: { "<listId>:<ID>": {...fields} }, holidays: {...}, publicHolidays: { data, at }, latestManifest: { data, at }, orgTree, refresh, updatedAt }
 
 let queue = Promise.resolve();
 

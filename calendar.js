@@ -46,7 +46,6 @@
      { "2027": { "2027-01-01": ["1월 1일"], ... }, ... }
      Downloaded about once a day and kept in storage. */
   const HOLIDAYS_URL = "https://holidays.hyunbin.page/basic.json";
-  const HOLIDAYS_STALE_MS = 24 * 60 * 60_000;
 
   function isHolidayData(data) {
     const isObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
@@ -55,20 +54,44 @@
         /^\d{4}-\d{2}-\d{2}$/.test(date) && Array.isArray(names) && names.length > 0 && names.every((n) => typeof n === "string")));
   }
 
-  async function refreshPublicHolidays() {
-    const { publicHolidays } = await chrome.storage.local.get("publicHolidays");
-    if (publicHolidays && Date.now() - publicHolidays.at < HOLIDAYS_STALE_MS) return;
+  /* ---------- 업데이트 확인 ----------
+     The version in manifest.json on GitHub's main branch is the latest release. */
+  const REPO_URL = "https://github.com/jeonginwoo/vacation-ext";
+  const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/jeonginwoo/vacation-ext/main/manifest.json";
+  const isVersion = (v) => typeof v === "string" && /^\d+(\.\d+){0,3}$/.test(v);
+
+  function isNewer(latest, current) {
+    const a = latest.split(".").map(Number);
+    const b = current.split(".").map(Number);
+    for (let i = 0; i < 4; i++) {
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    }
+    return false;
+  }
+
+  /* ---------- 하루에 한 번 내려받기 ----------
+     Kept in storage as { data, at }. On failure the saved copy stays and the next open tries again. */
+  const DOWNLOAD_STALE_MS = 24 * 60 * 60_000;
+
+  async function downloadDaily(key, url, isValid) {
     try {
-      const res = await fetch(HOLIDAYS_URL, {
+      const saved = (await chrome.storage.local.get(key))[key];
+      if (saved && Date.now() - saved.at < DOWNLOAD_STALE_MS) return;
+      const res = await fetch(url, {
         cache: "no-cache", credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (!isHolidayData(data)) throw new Error("unexpected format");
-      await chrome.storage.local.set({ publicHolidays: { data, at: Date.now() } });
+      if (!isValid(data)) throw new Error("unexpected format");
+      await chrome.storage.local.set({ [key]: { data, at: Date.now() } });
     } catch (err) {
-      console.warn("holidays-kr:", err); // 저장된 데이터가 있으면 계속 쓰고, 다음에 열 때 다시 시도
+      console.warn(`${key}:`, err);
     }
+  }
+
+  function refreshDownloads() {
+    downloadDaily("publicHolidays", HOLIDAYS_URL, isHolidayData);
+    downloadDaily("latestManifest", LATEST_MANIFEST_URL, (m) => isVersion(m?.version));
   }
 
   // 결재 상태: approved(최종 승인, 휴가 이력 리스트), pending(신청 결재중), cancel(취소 결재중)
@@ -714,7 +737,7 @@
       const { all } = await chrome.storage.local.get("all");
       await chrome.storage.local.clear();
       if (all !== undefined) await chrome.storage.local.set({ all });
-      refreshPublicHolidays(); // 공휴일은 수집한 휴가 데이터가 아니므로 바로 다시 받음
+      refreshDownloads(); // 공휴일·최신 버전은 수집한 휴가 데이터가 아니므로 바로 다시 받음
     },
   });
   // Theme switch: collapsed it is one button showing the current theme; clicking it splits that
@@ -844,6 +867,19 @@
   chrome.permissions?.onAdded?.addListener(checkAccess);
   chrome.permissions?.onRemoved?.addListener(checkAccess);
 
+  // 설치된 버전보다 새 버전이 있으면 안내 (압축해제 확장이라 자동으로 설치되지는 않음)
+  const updateEl = h("div", { class: "update-notice", role: "status" });
+  updateEl.hidden = true;
+  function showUpdate(latest) {
+    const current = chrome.runtime.getManifest().version;
+    updateEl.hidden = !latest || !isNewer(latest, current);
+    updateEl.replaceChildren(...(updateEl.hidden ? [] : [
+      h("strong", {}, `새 버전 ${latest}이 있어요`),
+      h("span", {}, `현재 ${current}`),
+      h("a", { href: `${REPO_URL}#업데이트`, target: "_blank", rel: "noopener" }, "업데이트 방법 보기"),
+    ]));
+  }
+
   // Panels are rebuilt on every render; carry their scroll position over so clicking inside a
   // scrolled panel does not jump back to the top.
   let lastMonthKey = null;
@@ -865,7 +901,7 @@
     cal.scrollTop = Math.max(0, top);
     return cal.scrollTop;
   }
-  app.replaceChildren(accessEl, layoutEl);
+  app.replaceChildren(accessEl, updateEl, layoutEl);
 
   function render() {
     const { holidays, updatedAt } = state.data;
@@ -1285,7 +1321,8 @@
   }
 
   async function load() {
-    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending", "all", "publicHolidays"]);
+    const store = await chrome.storage.local.get(["vacations", "holidays", "updatedAt", "diag", "orgTree", "refresh", "balance", "balances", "me", "orgRefresh", "pending", "all", "publicHolidays", "latestManifest"]);
+    showUpdate(store.latestManifest?.data.version);
     state.orgRefresh = store.orgRefresh ?? null;
     state.refresh = store.refresh ?? null;
     state.balance = store.balance ?? null;
@@ -1311,5 +1348,5 @@
   chrome.storage.onChanged.addListener((_changes, area) => { if (area === "local") load(); });
 
   checkAccess();
-  load().then(() => { maybeAutoRefresh(); maybeAutoRefreshOrg(); refreshPublicHolidays(); });
+  load().then(() => { maybeAutoRefresh(); maybeAutoRefreshOrg(); refreshDownloads(); });
 })();
