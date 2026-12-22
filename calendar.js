@@ -989,14 +989,22 @@
 
     const sel = state.selected;
     const selEntries = byDate.get(sel) ?? [];
-    const selHol = holidays.get(sel);
+    const selDow = new Date(sel + "T00:00:00").getDay();
+    // 쉬는 날이면 무슨 날인지 목록 맨 위에 (공휴일·회사 휴일이 주말과 겹치면 휴일 이름만)
+    const dayOff = (cls, name, type) => h("li", { class: `day-off ${cls}` },
+      h("div", { class: "detail-main" },
+        h("span", { class: "detail-name" }, name),
+        type ? h("span", { class: "detail-type" }, type) : null));
+    const selDaysOff = holidays.has(sel)
+      ? holidays.get(sel).map((x) => (x.company ? dayOff("company", x.name, "회사 휴일") : dayOff("holiday", x.name, "공휴일")))
+      : selDow === 0 || selDow === 6 ? [dayOff("weekend", "주말")] : [];
     const detail = h("aside", { class: "detail", "aria-live": "polite" },
       h("h2", {}, `${Number(sel.slice(5, 7))}월 ${Number(sel.slice(8, 10))}일`,
-        h("span", { class: "detail-weekday" }, `${DAY_NAMES[new Date(sel + "T00:00:00").getDay()]}요일`)),
-      selHol ? h("p", { class: `detail-holiday${selHol[0].company ? " company" : ""}` }, selHol.map((x) => x.name).join(", ")) : null,
-      selEntries.length === 0
+        h("span", { class: "detail-weekday" }, `${DAY_NAMES[selDow]}요일`)),
+      selEntries.length === 0 && selDaysOff.length === 0
         ? h("p", { class: "empty" }, "이 날은 휴가자가 없습니다.")
         : h("ul", { class: "detail-list" },
+            selDaysOff,
             selEntries.map((e) => h("li", { class: e.status !== "approved" ? `st-${e.status}` : null, style: { "--type-color": typeColor(e.type) } },
               h("div", { class: "detail-main" },
                 h("span", { class: "detail-name" }, e.name,
