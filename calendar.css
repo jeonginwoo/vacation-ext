@@ -711,6 +711,23 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 .day.picked.pick-r { --pick-r: -2px 0 0 var(--pick-color); }
 .day.picked.pick-t { --pick-t: 0 2px 0 var(--pick-color); }
 .day.picked.pick-b { --pick-b: 0 -2px 0 var(--pick-color); }
+/* 결재 진행 중인 일정: 윤곽을 점선으로. border 대신 배경으로 그려, 점선 무늬(양 끝이 반 토막)가 칸마다 정수 번 반복되어
+   이웃 칸과 이어지는 곳에서도 간격이 고름. 윤곽이 없는 쪽은 두께 0 */
+.day.picked.pick-dashed {
+  --dash: var(--pick-color) 0 30%, transparent 30% 70%, var(--pick-color) 70%;
+  box-shadow: none;
+  background-image:
+    linear-gradient(90deg, var(--dash)), linear-gradient(90deg, var(--dash)),
+    linear-gradient(var(--dash)), linear-gradient(var(--dash)),
+    var(--hatch, none);
+  background-position: 0 0, 0 100%, 0 0, 100% 0, 0 0;
+  background-size: 10px var(--dash-t, 0), 10px var(--dash-b, 0), var(--dash-l, 0) 10px, var(--dash-r, 0) 10px, auto;
+  background-repeat: round no-repeat, round no-repeat, no-repeat round, no-repeat round, repeat;
+}
+.day.pick-dashed.pick-l { --dash-l: 2px; }
+.day.pick-dashed.pick-r { --dash-r: 2px; }
+.day.pick-dashed.pick-t { --dash-t: 2px; }
+.day.pick-dashed.pick-b { --dash-b: 2px; }
 /* 위 주와 이어지는 칸은 주 사이 구분선을 덮어 끊김 없이 */
 .day.picked:not(.pick-t) { margin-top: -1px; }
 /* 그중 누른 날짜(오른쪽 상세에 보이는 날)는 조금 더 진하게 */
@@ -724,11 +741,12 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 .day.company, .day-head.company { --holiday: var(--accent); }
 /* public holidays (red days): hatched cell, kept under the selected / hover colors */
 .day.holiday {
-  background-image: repeating-linear-gradient(
+  --hatch: repeating-linear-gradient(
     -45deg,
     color-mix(in srgb, var(--holiday) 26%, transparent) 0 1px,
     transparent 1px 7px
   );
+  background-image: var(--hatch);
 }
 
 /* previous / next month: drawn after (above) the bars, so dates and leave bars both fade;

@@ -674,6 +674,7 @@
         d.getDay() === 6 && "sat",
         d.getDay() === 0 && "sun",
         pick && "picked",
+        pick && STATUS_LABEL[picked.status] && "pick-dashed", // 결재 진행 중이면 막대처럼 점선 테두리
         // 고른 날짜들을 한 덩어리로: 이웃 칸(좌·우, 위·아래 주의 같은 요일)이 같은 일정이 아닌 쪽에만 테두리
         pick && !(i > 0 && inPick(keys[i - 1])) && "pick-l",
         pick && !(i < keys.length - 1 && inPick(keys[i + 1])) && "pick-r",
