@@ -716,6 +716,10 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 /* 그중 누른 날짜(오른쪽 상세에 보이는 날)는 조금 더 진하게 */
 .day.picked.selected { background-color: color-mix(in srgb, var(--pick-color) 11%, var(--surface)); }
 .day.picked:hover:not(.selected) { background-color: color-mix(in srgb, var(--pick-color) 8%, var(--surface)); }
+/* 반차·반반차가 있는 날: 칸은 윤곽만 두고, 쓴 시간대마다 같은 모양의 조각(.pick-over)을 clip-path로 잘라 덮음 */
+.day.picked.split, .day.picked.split:hover { position: relative; background-color: var(--surface); }
+.day.picked.pick-over.pick-over { position: absolute; inset: 0; margin: 0; border: 0; pointer-events: none; }
+.day.picked.split:hover:not(.selected) > .pick-over { background-color: color-mix(in srgb, var(--pick-color) 8%, var(--surface)); }
 /* company holidays (공동연차 etc.): same look as public holidays, in blue */
 .day.company, .day-head.company { --holiday: var(--accent); }
 /* public holidays (red days): hatched cell, kept under the selected / hover colors */
@@ -772,6 +776,7 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 }
 
 .bar {
+  position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
@@ -779,12 +784,11 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
   min-width: 0;
   height: 22px;
   margin: 0 6px;
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--type-color) 22%, transparent);
+  padding: 0 8px;
+  border: 0; /* 테두리는 아래 ::before와 .bar-over가 그림 */
   border-radius: 4px;
-  --fill-mix: 13%; /* 배경(날마다 쓴 시간대만 칠함)은 calendar.js의 barBackground가 그림 */
+  --fill-mix: 13%; /* 배경(날마다 쓴 시간대만 칠함)은 calendar.js의 paintBar가 그림 */
   background-color: var(--surface); /* 쉬지 않는 시간대: 칸 배경(선택·강조 색)이 비치지 않게 불투명 */
-  background-origin: border-box;
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -793,14 +797,31 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 /* 일정 사이에 낀 공휴일: 회색 테두리·회색 배경 */
 .bar.gap { background-color: color-mix(in srgb, var(--type-color) var(--fill-mix), var(--surface)); }
 /* bars continuing from / into another week touch the cell edge on that side;
-   padding makes up for the dropped margin (6px) + border (1px) so text lines up with other bars */
-.bar.cont-left { margin-left: 0; padding-left: 14px; border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.bar.cont-right { margin-right: 0; padding-right: 14px; border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+   padding makes up for the dropped margin (6px) so text lines up with other bars */
+.bar.cont-left { margin-left: 0; padding-left: 14px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.bar.cont-right { margin-right: 0; padding-right: 14px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* 막대 색과 다른 반차·반반차: 막대와 같은 크기로 겹치고 clip-path로 그 시간대만 보임(테두리 포함, 글자 아래) */
+.bar-over { background: color-mix(in srgb, var(--type-color) var(--fill-mix), var(--surface)); }
+/* 막대 테두리(::before)와 덮는 조각을 같은 상자로 그려, 화면 배율이 125%·150%여도 선이 어긋나지 않게 함 */
+.bar::before, .bar-over {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--type-color) 22%, transparent);
+  border-radius: inherit;
+}
+.bar.cont-left::before, .bar.cont-left .bar-over { border-left-width: 0; }
+.bar.cont-right::before, .bar.cont-right .bar-over { border-right-width: 0; }
 
-
-.chip-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip-name {
+  /* 아래에 깔린 구분 문구와 겹쳐도 읽히게 글자 둘레를 막대 색으로 비움 */
+  text-shadow: 0 0 2px var(--name-bg), 0 0 2px var(--name-bg), 0 0 3px var(--name-bg), 0 0 3px var(--name-bg), 0 0 4px var(--name-bg), 0 0 4px var(--name-bg);
+  font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 결재 진행 중: 점선 테두리 + 옅은 채움. 취소 결재중은 이름에 취소선 */
-.bar.st-pending, .bar.st-cancel { border-style: dashed; border-color: color-mix(in srgb, var(--type-color) 60%, transparent); --fill-mix: 6%; }
+.bar.st-pending, .bar.st-cancel { --fill-mix: 6%; }
+.bar:is(.st-pending, .st-cancel)::before, .bar:is(.st-pending, .st-cancel) .bar-over { border-style: dashed; border-color: color-mix(in srgb, var(--type-color) 60%, transparent); }
 .bar.st-pending:hover, .bar.st-pending.hover, .bar.st-cancel:hover, .bar.st-cancel.hover { --fill-mix: 12%; }
 .bar.st-cancel .chip-name, .bar.st-cancel .chip-type { text-decoration: line-through; color: var(--ink-soft); }
 .chip-status {
@@ -829,7 +850,9 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 }
 .detail-list li.st-cancel .detail-status { color: var(--holiday); }
 
-.chip-type { margin-left: auto; flex: none; font-size: 11px; color: color-mix(in srgb, var(--type-color) 80%, var(--ink)); }
+/* 구분 문구: 색 구간 끝에 맞춰 놓고, 이름보다 아래 레이어에 둠 (이름과 겹치면 이름이 위) */
+.chip-types { position: absolute; z-index: -1; inset: 0; overflow: hidden; border-radius: inherit; }
+.chip-type { position: absolute; top: 0; line-height: 22px; white-space: nowrap; font-size: 11px; color: color-mix(in srgb, var(--type-color) 80%, var(--ink)); }
 
 .more {
   z-index: 1;

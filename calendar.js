@@ -488,12 +488,21 @@
       byDay.set(e.date, parts);
       groups.set(key, byDay);
     }
+    // 같은 날 오전(또는 오후)에 반반차를 두 번 쓰면 합쳐서 반나절(1/2)로 칠함
+    for (const byDay of groups.values()) for (const parts of byDay.values()) {
+      const quarters = parts.filter((p) => p.f1 - p.f0 === 0.25);
+      for (const p of quarters) {
+        if (quarters.filter((q) => q.e.half === p.e.half).length < 2) continue;
+        if (p.e.half.includes("오후")) p.f0 = 0.5; else p.f1 = 0.5;
+      }
+    }
     const spans = [];
     for (const byDay of groups.values()) {
       let cur = null;
       for (const date of [...byDay.keys()].sort()) {
-        const parts = byDay.get(date).sort((x, y) => x.f0 - y.f0);
-        const startsAt = parts[0].f0;
+        // 칠해져 보이는 색의 왼쪽→오른쪽 순서(시간대의 가운데 기준): 오전 반차 · 공가, 공가 · 오후 반차
+        const parts = byDay.get(date).sort((x, y) => (x.f0 + x.f1) - (y.f0 + y.f1));
+        const startsAt = Math.min(...parts.map((p) => p.f0));
         const endsAt = Math.max(...parts.map((p) => p.f1));
         if (cur && cur.endsAt === 1 && startsAt === 0 && nextBusinessDay(cur.end, holidays) === date) {
           cur.end = date;
@@ -508,7 +517,7 @@
     }
     // 한 일정 안에서 같은 성격(구분이 같음, 오전/오후는 무시)의 휴가가 이어지는 부분을 run으로 나눕니다.
     // 예: 오후 반차 → 연차 3일 → 오전 반차 는 run 3개. 사이에 낀 공휴일은 run을 끊지 않습니다.
-    // 막대는 run마다 테두리·글자색을 따로 쓰고, run이 끝나는 위치에 그 run의 이름을 적습니다.
+    // 막대는 run마다 테두리 색을 따로 씁니다.
     const isPart = (t) => t.includes("반차");
     for (const [i, sp] of spans.entries()) {
       sp.id = i;
@@ -525,11 +534,26 @@
         sp.runOf.set(date, run);
       }
       for (const r of runs) {
-        const labels = [...new Set(r.parts.map((p) => entryLabel(p.e)))];
-        r.label = labels.length > 1 ? labels.join(" · ") : r.count > 1 ? `${labels[0]} ${r.count}일` : labels[0];
         // 한 run에 구분이 섞였으면(같은 날 반차+반반차 등) 가장 많이 쓴 구분의 색, 같으면 종일 휴가 색 우선
+        // 반차·반반차도 같은 구분이 시간상 이어지면(오전→오후, 오후→다음 날 오전, 같은 시간대 두 번) 하나로 묶어 일수를 합침
+        const chains = new Map(); // 구분 -> 마지막 묶음
+        for (const p of r.parts) {
+          if (p.f1 - p.f0 === 1) continue;
+          let c = chains.get(p.e.type);
+          const same = c && c.end.e.date === p.e.date;
+          const repeat = same && c.end.f0 === p.f0 && c.end.f1 === p.f1;
+          const joined = c && (same ? c.end.f1 === p.f0 : c.end.f1 === 1 && p.f0 === 0);
+          if (!repeat && !joined) chains.set(p.e.type, c = { days: 0, single: true });
+          else c.single = false;
+          if (!repeat) c.days += p.f1 - p.f0;
+          c.end = p;
+          p.chain = c;
+        }
         const amount = new Map();
-        for (const p of r.parts) amount.set(p.e.type, (amount.get(p.e.type) ?? 0) + p.f1 - p.f0);
+        for (const p of r.parts) {
+          const [f0, f1] = dayRange(p.e); // 합쳐서 넓힌 구간이 아니라 한 건씩의 양
+          amount.set(p.e.type, (amount.get(p.e.type) ?? 0) + f1 - f0);
+        }
         r.type = [...amount].sort((x, y) => y[1] - x[1] || isPart(x[0]) - isPart(y[0]))[0][0];
       }
     }
@@ -537,21 +561,66 @@
     return spans.sort((a, b) => a.start.localeCompare(b.start) || b.count - a.count || a.name.localeCompare(b.name, "ko"));
   }
 
-  // 막대 배경: 막대가 걸친 날마다 실제 쓴 시간대(f0~f1)만 그 구분의 색으로 칠하는 그라디언트.
-  // 첫날은 막대 왼쪽 끝, 마지막 날은 오른쪽 끝까지가 하루이고 그 사이는 칸 경계로 나눕니다(막대 여백 ml/mr 보정).
-  function barBackground(sp, dates, ml, mr) {
+  // 막대 칠하기: 막대가 걸친 날마다 실제 쓴 시간대(f0~f1)만 그 구분의 색으로 칠합니다.
+  // 시간대 위치는 막대가 아니라 날짜 칸 기준(막대 여백 ml/mr 보정)이라, 이어지는 막대든 아니든 반차 경계가 같은 줄에 맞습니다.
+  // 여백 쪽으로 막대를 벗어난 위치는 그려지지 않습니다.
+  // - background: 막대 배경 그라디언트
+  // - overs: 막대 색(run.type)과 다른 반차·반반차(공가와 겹친 오전 반차 등). 테두리까지 그 색이 되도록 막대 위에 덮는 조각
+  // - labels: 구분 문구. 각 색 구간의 오른쪽 끝에 맞춰 적음. 반차·반반차는 이어지는 묶음마다 한 번(여러 건이면 합친 일수도),
+  //   종일 휴가는 run이 끝나는 조각(isLast)의 마지막 날에 한 번만(이틀 이상이면 일수도)
+  // - nameBg: 이름이 놓이는 막대 맨 앞의 색 (이름이 문구와 겹칠 때 이름 둘레를 이 색으로 비움)
+  function paintBar(sp, run, dates, ml, mr, isLast) {
     const n = dates.length;
-    const edge = (i) => (i === 0 ? "0%" : i === n ? "100%" : `(${i} * (100% + ${ml + mr}px) / ${n} - ${ml}px)`);
-    const at = (i, f) => `calc(${edge(i)} + ${f} * (${edge(i + 1)} - ${edge(i)}))`;
-    const stops = [];
+    const at = (i, f) => `(${i + f} * (100% + ${ml + mr}px) / ${n} - ${ml}px)`;
+    const fill = (type) => `color-mix(in srgb, ${typeColor(type)} var(--fill-mix), var(--surface))`;
+    const isFull = (p) => p.f1 - p.f0 === 1;
+    const stops = [], overs = [], labels = [];
+    // 같은 날 같은 시간대의 같은 휴가가 여러 건이면 한 번만 그림 (글자·테두리가 겹쳐 진해지지 않게)
+    const partsOf = (date) => [...new Map((sp.days.get(date) ?? []).map((p) => [`${p.e.type}|${p.f0}|${p.f1}`, p])).values()];
+    const short = (type) => type.replace("반반차", "반반"); // 좁은 막대에 맞춰 줄여 적음
+    // 막대 오른쪽 끝에서 구간 끝까지의 거리 (막대를 벗어나면 막대 끝)
+    const fromRight = (i, f) => `(100% - min(100%, ${at(i, f)}) + 6px)`;
+    const chainText = (p) => short(p.e.type) + (p.chain.single ? "" : ` ${p.chain.days}일`);
+    const textEm = (t) => [...t].reduce((w, ch) => w + (/[가-힣]/.test(ch) ? 1 : 0.6), 0); // 문구의 대략적인 너비
+    // 묶음마다 이 조각에서 마지막으로 나오는 구간 (문구를 적을 자리)
+    const chainEnd = new Map();
+    for (const date of dates) for (const p of partsOf(date)) if (p.chain) chainEnd.set(p.chain, p);
+    const label = (type, text, right) => labels.push(h("span", { class: "chip-type", style: { "--type-color": typeColor(type), right } }, text));
     dates.forEach((date, i) => {
-      for (const p of sp.days.get(date) ?? []) { // 사이에 낀 공휴일은 비워 둠
-        const c = `color-mix(in srgb, ${typeColor(p.e.type)} var(--fill-mix), var(--surface))`;
-        const a = at(i, p.f0), b = at(i, p.f1);
-        stops.push(`transparent ${a}`, `${c} ${a}`, `${c} ${b}`, `transparent ${b}`);
+      const parts = partsOf(date);
+      const late = parts.find((p) => !isFull(p) && p.f1 === 1); // 종일 휴가의 뒤쪽을 덮는 오후 반차·반반차
+      for (const p of parts) {
+        if (!isFull(p)) {
+          // 묶음이 다음 조각으로 이어지면 이번 주의 마지막 조각에만 적음
+          const ends = p.chain.end.e.date === date && p.chain.end.f1 === p.f1;
+          if (chainEnd.get(p.chain) === p && (ends || isLast)) label(p.e.type, chainText(p), `calc${fromRight(i, p.f1)}`);
+          continue;
+        }
+        if (!isLast || i !== n - 1) continue;
+        const days = new Set(run.parts.filter((x) => isFull(x) && x.e.type === p.e.type).map((x) => x.e.date)).size;
+        // 뒤 구간이 좁아 그 문구가 넘어오면 겹치지 않게 더 왼쪽으로
+        const right = late
+          ? `max(${fromRight(i, late.f0)}, ${fromRight(i, 1)} + ${textEm(chainText(late))}em + 4px)`
+          : `calc${fromRight(i, 1)}`;
+        label(p.e.type, days > 1 ? `${p.e.type} ${days}일` : p.e.type, right);
       }
     });
-    return stops.length ? `linear-gradient(to right, transparent 0%, ${stops.join(", ")})` : "none";
+    const head = [...(sp.days.get(dates[0]) ?? [])].filter((p) => p.f0 === 0).sort((x, y) => x.f1 - y.f1)[0];
+    dates.forEach((date, i) => {
+      for (const p of partsOf(date)) {
+        const a = at(i, p.f0), b = at(i, p.f1);
+        if (p.e.type !== run.type && !isFull(p)) {
+          overs.push(h("span", {
+            class: "bar-over",
+            style: { "--type-color": typeColor(p.e.type), "clip-path": `inset(0 calc(100% - ${b}) 0 calc${a})` },
+          }));
+          continue;
+        }
+        const c = fill(p.e.type);
+        stops.push(`transparent calc${a}`, `${c} calc${a}`, `${c} calc${b}`, `transparent calc${b}`);
+      }
+    });
+    return { background: stops.length ? `linear-gradient(to right, ${stops.join(", ")})` : "none", overs, labels, nameBg: head ? fill(head.e.type) : "var(--surface)" };
   }
 
   function renderWeek(week, spans, byDate, holidays) {
@@ -613,13 +682,22 @@
       ].filter(Boolean).join(" ");
       // 고른 일정의 날짜는 그날 휴가 구분의 색으로 (사이에 낀 공휴일은 회색)
       const pickColor = pick ? (picked.runOf.has(key) ? typeColor(picked.runOf.get(key).type) : GAP_COLOR) : null;
+      // 반차·반반차가 있는 날은 막대처럼 실제 쓴 시간대만 칠함 (종일 휴가를 먼저, 반차·반반차를 그 위에)
+      const pickParts = (pick && picked.days.get(key)) || [];
+      const split = pickParts.some((p) => p.f1 - p.f0 < 1);
+      const line = i === 0 ? 0 : 1; // 칸 왼쪽 구분선 두께: 막대의 반차 경계와 같은 줄에 맞추려고 보정
+      const at = (f) => `(${f} * (100% + ${line}px) - ${line}px)`;
+      const overs = split ? [...pickParts].sort((x, y) => (y.f1 - y.f0) - (x.f1 - x.f0)).map((p) => h("span", {
+        class: `${cls} pick-over`,
+        style: { "--pick-color": typeColor(p.e.type), "clip-path": `inset(0 calc(100% - ${at(p.f1)}) 0 calc${at(p.f0)})` },
+      })) : [];
       // 배경 칸 (클릭 영역)
       children.push(h("button", {
-        type: "button", class: cls + (i === 0 ? " first" : ""),
+        type: "button", class: cls + (i === 0 ? " first" : "") + (split ? " split" : ""),
         style: { "grid-column": String(i + 1), "--pick-color": pickColor },
         "aria-label": `${d.getMonth() + 1}월 ${d.getDate()}일${hol ? " " + hol[0].name : ""}, 휴가 ${list.length}명`,
         onclick: () => select(key),
-      }));
+      }, overs));
       // 날짜 머리
       children.push(h("div", { class: `day-head${cls.replace("day", "")}`, style: { "grid-column": String(i + 1) } },
         h("span", { class: "day-top" },
@@ -657,7 +735,7 @@
         if (last && last.run === run) last.e = i;
         else pieces.push({ run, s: i, e: i });
       }
-      // run 이름은 이번 주에서 그 run이 마지막으로 나오는 조각(=run이 끝나는 위치)에 적음
+      // 종일 휴가의 구분 문구는 이번 주에서 그 run이 마지막으로 나오는 조각에 적음
       const lastPiece = new Map();
       for (const p of pieces) if (p.run) lastPiece.set(p.run, p);
       // 이름은 회색(공휴일) 조각을 건너뛰고 첫 휴가 조각에 적음
@@ -666,13 +744,14 @@
       pieces.forEach((p, k) => {
         const contL = k > 0 || seg.contL, contR = k < pieces.length - 1 || seg.contR;
         const gap = !p.run;
+        const paint = gap ? null : paintBar(sp, p.run, keys.slice(p.s, p.e + 1), contL ? 0 : 6, contR ? 0 : 6, lastPiece.get(p.run) === p);
         children.push(h("button", {
           type: "button",
           class: ["bar", statusLabel && `st-${sp.status}`, gap && "gap", contL && "cont-left", contR && "cont-right", sp === picked && "hover"].filter(Boolean).join(" "),
           "data-span": sp.id,
           style: {
             "--type-color": gap ? GAP_COLOR : typeColor(p.run.type),
-            "background-image": gap ? null : barBackground(sp, keys.slice(p.s, p.e + 1), contL ? 0 : 6, contR ? 0 : 6),
+            "background-image": paint?.background,
             "grid-column": `${p.s + 1} / ${p.e + 2}`,
             "grid-row": String(seg.lane + 2),
           },
@@ -687,9 +766,10 @@
             select(keys[p.s + idx], sp);
           },
         },
-          p === namePiece ? h("span", { class: "chip-name" }, sp.name) : null,
+          paint?.overs,
+          paint ? h("span", { class: "chip-types" }, paint.labels) : null,
+          p === namePiece ? h("span", { class: "chip-name", style: paint && { "--name-bg": paint.nameBg } }, sp.name) : null,
           p === namePiece && statusLabel ? h("span", { class: "chip-status" }, sp.status === "cancel" ? "취소중" : "결재중") : null,
-          p.run && lastPiece.get(p.run) === p ? h("span", { class: "chip-type" }, p.run.label) : null,
         ));
       });
     }
