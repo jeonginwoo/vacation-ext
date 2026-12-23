@@ -717,10 +717,9 @@
     oninput: (ev) => { state.query = ev.target.value; render(); },
   });
   const titleEl = h("h1", { class: "month-title" });
-  const metaEl = h("div", { class: "meta" }); // last collected · refresh · clear
-  // The status line is built once and only updated in place: the refresh button is always the
+  const metaEl = h("div", { class: "meta" }); // refresh · clear · theme
+  // Built once and only updated in place: the refresh button is always the
   // same element, so its spin animation is never interrupted by a re-render.
-  const collectedEl = h("span");
   const refreshBtn = iconButton("refresh", "휴가 정보 갱신", { onclick: () => requestRefresh() });
   const failedEl = h("span", { class: "refresh-failed" },
     "자동으로 받지 못했어요. ",
@@ -776,7 +775,7 @@
   themeEl.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && themeEl.classList.contains("open")) { ev.stopPropagation(); setThemeOpen(false); }
   });
-  metaEl.append(collectedEl, refreshBtn, failedEl, clearDataBtn, themeEl);
+  metaEl.append(refreshBtn, failedEl, clearDataBtn, themeEl);
   const balanceEl = h("div", { class: "balance", "aria-live": "polite" });
   // own remaining leave; clicking opens everyone's leave status (built once, updated in renderBalance)
   const balanceBtn = h("button", { type: "button", class: "balance-btn", onclick: () => openPopup() });
@@ -943,14 +942,13 @@
 
     const rf = state.refresh;
     const running = rf?.status === "running" && Date.now() - rf.at < 3 * 60_000;
-    // update the status line in place (see collectedEl / refreshBtn above)
-    collectedEl.textContent = updatedAt
-      ? `마지막 수집 ${new Date(updatedAt).toLocaleString("ko-KR", {
+    // update the status line in place (see refreshBtn above)
+    const collected = updatedAt
+      ? `\n마지막 수집 ${new Date(updatedAt).toLocaleString("ko-KR", {
           month: "long", day: "numeric", hour: "2-digit", minute: "2-digit",
         })}`
       : "";
-    collectedEl.hidden = !updatedAt;
-    const refreshTip = running ? "갱신 중…" : "휴가 정보 갱신";
+    const refreshTip = (running ? "갱신 중…" : "휴가 정보 갱신") + collected;
     refreshBtn.disabled = running;
     refreshBtn.classList.toggle("spinning", running);
     refreshBtn.dataset.tip = refreshTip;
