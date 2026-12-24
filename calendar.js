@@ -623,6 +623,9 @@
     return { background: stops.length ? `linear-gradient(to right, ${stops.join(", ")})` : "none", overs, labels, nameBg: head ? fill(head.e.type) : "var(--surface)" };
   }
 
+  // 휴가자 수: 같은 날 반차·반반차를 나눠 쓴 사람도 한 명으로
+  const countPeople = (list) => new Set(list.map((e) => `${e.name}|${e.dept}`)).size;
+
   function renderWeek(week, spans, byDate, holidays) {
     const keys = week.map(ymd);
     const first = keys[0], last = keys[keys.length - 1];
@@ -696,14 +699,14 @@
       children.push(h("button", {
         type: "button", class: cls + (i === 0 ? " first" : "") + (split ? " split" : ""),
         style: { "grid-column": String(i + 1), "--pick-color": pickColor },
-        "aria-label": `${d.getMonth() + 1}월 ${d.getDate()}일${hol ? " " + hol[0].name : ""}, 휴가 ${list.length}명`,
+        "aria-label": `${d.getMonth() + 1}월 ${d.getDate()}일${hol ? " " + hol[0].name : ""}, 휴가 ${countPeople(list)}명`,
         onclick: () => select(key),
       }, overs));
       // 날짜 머리
       children.push(h("div", { class: `day-head${cls.replace("day", "")}`, style: { "grid-column": String(i + 1) } },
         h("span", { class: "day-top" },
           h("span", { class: "day-num" }, d.getDate()),
-          list.length ? h("span", { class: "day-count" }, list.length) : null),
+          list.length ? h("span", { class: "day-count" }, countPeople(list)) : null),
         hol ? h("span", { class: "holiday-name", title: hol.map((x) => x.name).join(", ") }, hol[0].name) : null,
       ));
       if (hiddenPerDay[i]) {
@@ -1067,7 +1070,8 @@
     );
 
     const sel = state.selected;
-    const selEntries = byDate.get(sel) ?? [];
+    // 다른 달로 넘겨도 선택한 날짜의 목록은 그대로 보이도록, 화면에 보이는 기간이 아니라 전체에서 찾음
+    const selEntries = matched.filter((e) => e.date === sel);
     const selDow = new Date(sel + "T00:00:00").getDay();
     // 쉬는 날이면 무슨 날인지 목록 맨 위에 (공휴일·회사 휴일이 주말과 겹치면 휴일 이름만)
     const dayOff = (cls, name, type) => h("li", { class: `day-off ${cls}` },
@@ -1079,7 +1083,8 @@
       : selDow === 0 || selDow === 6 ? [dayOff("weekend", "주말")] : [];
     const detail = h("aside", { class: "detail", "aria-live": "polite" },
       h("h2", {}, `${Number(sel.slice(5, 7))}월 ${Number(sel.slice(8, 10))}일`,
-        h("span", { class: "detail-weekday" }, `${DAY_NAMES[selDow]}요일`)),
+        h("span", { class: "detail-weekday" }, `${DAY_NAMES[selDow]}요일`),
+        selEntries.length ? h("span", { class: "detail-count" }, `휴가 ${countPeople(selEntries)}명`) : null),
       selEntries.length === 0 && selDaysOff.length === 0
         ? h("p", { class: "empty" }, "이 날은 휴가자가 없습니다.")
         : h("ul", { class: "detail-list" },
