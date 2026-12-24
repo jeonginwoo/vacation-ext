@@ -578,8 +578,9 @@
     // 같은 날 같은 시간대의 같은 휴가가 여러 건이면 한 번만 그림 (글자·테두리가 겹쳐 진해지지 않게)
     const partsOf = (date) => [...new Map((sp.days.get(date) ?? []).map((p) => [`${p.e.type}|${p.f0}|${p.f1}`, p])).values()];
     const short = (type) => type.replace("반반차", "반반"); // 좁은 막대에 맞춰 줄여 적음
-    // 막대 오른쪽 끝에서 구간 끝까지의 거리 (막대를 벗어나면 막대 끝)
-    const fromRight = (i, f) => `(100% - min(100%, ${at(i, f)}) + 6px)`;
+    // 문구의 오른쪽 위치: 구간 끝에서 6px 안쪽. 하루의 끝이면 막대 여백(6px)만큼 더 들여,
+    // 막대가 다음 날로 이어지든 아니든 칸 안에서 같은 자리에 오게 함
+    const fromRight = (i, f) => `(100% - ${at(i, f)} + ${f === 1 ? 12 : 6}px)`;
     const chainText = (p) => short(p.e.type) + (p.chain.single ? "" : ` ${p.chain.days}일`);
     const textEm = (t) => [...t].reduce((w, ch) => w + (/[가-힣]/.test(ch) ? 1 : 0.6), 0); // 문구의 대략적인 너비
     // 묶음마다 이 조각에서 마지막으로 나오는 구간 (문구를 적을 자리)
