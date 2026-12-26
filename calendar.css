@@ -17,7 +17,7 @@
   color-scheme: light;
 }
 
-/* dark palette: forced by data-theme="dark", or following the OS when no theme is chosen */
+/* dark palette: data-theme="dark" (calendar.js always sets data-theme) */
 :root[data-theme="dark"] {
   --bg: #12161C;
   --surface: #1A1F27;
@@ -34,26 +34,6 @@
   --error-line: #5A2D2D;
   --holiday: #F07A7A;
   color-scheme: dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #12161C;
-    --surface: #1A1F27;
-    --ink: #E6EAF0;
-    --ink-soft: #A3ADBB;
-    --ink-faint: #6B7585;
-    --line: #2B323D;
-    --accent: #6E95F0;
-    --today: #E6EAF0;
-    --selected: #252B35;
-    --notice: #2A2416;
-    --notice-line: #4E4120;
-    --error: #2E1A1A;
-    --error-line: #5A2D2D;
-    --holiday: #F07A7A;
-    color-scheme: dark;
-  }
 }
 
 * { box-sizing: border-box; }
@@ -334,26 +314,6 @@ th.num .sort-btn { justify-content: flex-end; }
 .icon-btn.spinning svg { animation: spin 1s linear infinite; }
 .meta [hidden] { display: none; }
 
-/* theme switch: one button that splits into three in place */
-.theme-switch {
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--radius);
-  transition: background-color .18s ease;
-}
-.theme-switch.open { background: color-mix(in srgb, var(--line) 45%, transparent); }
-.theme-opt {
-  transition: width .18s ease, opacity .18s ease;
-}
-.theme-switch:not(.open) .theme-opt:not(.current) {
-  width: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-.theme-switch.open .theme-opt.current { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) {
-  .theme-switch, .theme-opt { transition: none; }
-}
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.spinning svg { animation: none; } }
 
@@ -631,8 +591,6 @@ input[type="search"]::-webkit-search-cancel-button { cursor: pointer; }
 .org-row.selected .org-check { border-color: var(--ink); background: var(--ink); box-shadow: inset 0 0 0 2px var(--surface); }
 .org-row.selected .org-label { font-weight: 650; }
 .org-node[aria-expanded] > .org-row .org-label { font-weight: 600; }
-.org-row.implied .org-check { border-color: var(--ink-faint); background: var(--ink-faint); box-shadow: inset 0 0 0 2px var(--surface); }
-.org-row.implied .org-label { color: var(--ink-soft); }
 .org-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .org-count {
   flex: none;

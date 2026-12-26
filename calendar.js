@@ -10,16 +10,17 @@
   ];
 
   /* ---------- 테마 ----------
-     "system" follows the browser/OS; "light"/"dark" are forced via data-theme on <html>.
+     "light" / "dark", set via data-theme on <html>. Until one is chosen, starts from the browser/OS setting.
      Applied before the first render so the page does not flash in the wrong palette. */
-  const THEMES = ["system", "light", "dark"];
-  const THEME_LABELS = { system: "시스템 설정", light: "라이트", dark: "다크" };
+  const THEME_LABELS = { light: "라이트", dark: "다크" };
   function loadTheme() {
-    try { const t = localStorage.getItem("vb.theme"); return THEMES.includes(t) ? t : "system"; } catch { return "system"; }
+    let t = null;
+    try { t = localStorage.getItem("vb.theme"); } catch {}
+    if (t in THEME_LABELS) return t;
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   function applyTheme(theme) {
-    if (theme === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = theme;
   }
   let theme = loadTheme();
   applyTheme(theme);
@@ -270,7 +271,6 @@
     prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
     next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
-    system: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
     light: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>',
     dark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',
@@ -372,35 +372,45 @@
     return out;
   }
 
-  // selected departments (incl. parent units) -> actual department names to filter by
-  function effectiveDepts(org, selected) {
-    if (!org) return selected;
-    const out = new Set();
-    for (const name of selected) {
-      const nodes = org.byName.get(name);
-      if (nodes) for (const n of nodes) subtreeNames(org, n, out);
-      else out.add(name);
+  // selections saved before sub-departments were stored one by one: a checked parent unit
+  // stood for its whole subtree, so spell that subtree out (runs once)
+  function migrateDepts(org) {
+    try { if (localStorage.getItem("vb.deptsV") === "2") return; } catch { return; }
+    for (const name of [...state.depts]) {
+      for (const n of org.byName.get(name) ?? []) subtreeNames(org, n, state.depts);
     }
-    return out;
+    saveDepts();
+    try { localStorage.setItem("vb.deptsV", "2"); } catch {}
   }
 
-  function ancestorSelected(org, node, sel = state.depts) {
-    let cur = node;
-    while (cur.parent && org.byCode.has(cur.parent)) {
-      cur = org.byCode.get(cur.parent);
-      if (sel.has(cur.name)) return true;
-    }
-    return false;
-  }
-
-  // toggle a department in a selection set; selecting a parent unit drops sub-departments
-  // that were picked individually
+  // toggle a department in a selection set. Checking a unit checks its whole subtree
+  // (and its parent unit once all of the parent's sub-departments are checked);
+  // unchecking one unchecks its subtree and every parent unit above it
   function toggleIn(sel, name) {
-    if (sel.has(name)) { sel.delete(name); return; }
-    sel.add(name);
     const org = state.org;
-    if (org) for (const n of org.byName.get(name) ?? []) {
-      for (const sub of subtreeNames(org, n)) if (sub !== name) sel.delete(sub);
+    const nodes = org?.byName.get(name) ?? [];
+    if (!sel.has(name)) {
+      sel.add(name);
+      for (const n of nodes) {
+        subtreeNames(org, n, sel);
+        // every sibling checked too: check the parent unit, and so on upwards
+        let cur = n;
+        while (cur.parent && org.byCode.has(cur.parent)) {
+          cur = org.byCode.get(cur.parent);
+          if (!(org.children.get(cur.code) ?? []).every((c) => sel.has(c.name))) break;
+          sel.add(cur.name);
+        }
+      }
+      return;
+    }
+    sel.delete(name);
+    for (const n of nodes) {
+      for (const sub of subtreeNames(org, n)) sel.delete(sub);
+      let cur = n;
+      while (cur.parent && org.byCode.has(cur.parent)) {
+        cur = org.byCode.get(cur.parent);
+        sel.delete(cur.name);
+      }
     }
   }
 
@@ -427,10 +437,9 @@
       const depth = depthOf(org, node);
       const open = state.expanded.has(node.code) ? state.expanded.get(node.code) : depth < 2;
       const selected = sel.has(node.name);
-      const implied = !selected && ancestorSelected(org, node, sel);
       const count = countFor(node);
       return h("li", { class: "org-node", role: "treeitem", "aria-expanded": kids.length ? String(open) : null },
-        h("div", { class: ["org-row", selected && "selected", implied && "implied"].filter(Boolean).join(" ") },
+        h("div", { class: ["org-row", selected && "selected"].filter(Boolean).join(" ") },
           kids.length
             ? h("button", {
                 type: "button", class: "org-caret", "aria-label": open ? "접기" : "펼치기",
@@ -439,9 +448,7 @@
             : h("span", { class: "org-caret-space" }),
           h("button", {
             type: "button", class: "org-name",
-            "aria-pressed": String(selected || implied),
-            disabled: implied,
-            title: implied ? "상위 부서가 선택되어 함께 표시 중입니다" : null,
+            "aria-pressed": String(selected),
             onclick: () => onToggle(node.name),
           },
             h("span", { class: "org-check" }),
@@ -566,7 +573,7 @@
   // 여백 쪽으로 막대를 벗어난 위치는 그려지지 않습니다.
   // - background: 막대 배경 그라디언트
   // - overs: 막대 색(run.type)과 다른 반차·반반차(공가와 겹친 오전 반차 등). 테두리까지 그 색이 되도록 막대 위에 덮는 조각
-  // - labels: 구분 문구. 각 색 구간의 오른쪽 끝에 맞춰 적음. 반차·반반차는 이어지는 묶음마다 한 번(여러 건이면 합친 일수도),
+  // - labels: 구분 문구. 다음 색이 나오기 전까지 가장 오른쪽에 적음(뒤에 색이 있으면 자기 색 구간 끝, 없으면 하루 끝). 반차·반반차는 이어지는 묶음마다 한 번(여러 건이면 합친 일수도),
   //   종일 휴가는 run이 끝나는 조각(isLast)의 마지막 날에 한 번만(이틀 이상이면 일수도)
   // - nameBg: 이름이 놓이는 막대 맨 앞의 색 (이름이 문구와 겹칠 때 이름 둘레를 이 색으로 비움)
   function paintBar(sp, run, dates, ml, mr, isLast) {
@@ -594,7 +601,9 @@
         if (!isFull(p)) {
           // 묶음이 다음 조각으로 이어지면 이번 주의 마지막 조각에만 적음
           const ends = p.chain.end.e.date === date && p.chain.end.f1 === p.f1;
-          if (chainEnd.get(p.chain) === p && (ends || isLast)) label(p.e.type, chainText(p), `calc${fromRight(i, p.f1)}`);
+          // 그날 뒤 시간대에 다른 휴가가 없으면(오전 반차만 쓴 날 등) 빈 곳을 지나 하루 끝에 적음
+          const open = !parts.some((q) => q.f1 > p.f1);
+          if (chainEnd.get(p.chain) === p && (ends || isLast)) label(p.e.type, chainText(p), `calc${fromRight(i, open ? 1 : p.f1)}`);
           continue;
         }
         if (!isLast || i !== n - 1) continue;
@@ -704,7 +713,7 @@
         onclick: () => select(key),
       }, overs));
       // 날짜 머리
-      children.push(h("div", { class: `day-head${cls.replace("day", "")}`, style: { "grid-column": String(i + 1) } },
+      children.push(h("div", { class: `day-head${cls.replace("day", "")}`, "data-date": key, style: { "grid-column": String(i + 1) } },
         h("span", { class: "day-top" },
           h("span", { class: "day-num" }, d.getDate()),
           list.length ? h("span", { class: "day-count" }, countPeople(list)) : null),
@@ -824,43 +833,23 @@
       refreshDownloads(); // 공휴일·최신 버전은 수집한 휴가 데이터가 아니므로 바로 다시 받음
     },
   });
-  // Theme switch: collapsed it is one button showing the current theme; clicking it splits that
-  // button into the three choices (system / light / dark) in place, and picking one merges them back.
-  const themeEl = h("span", { class: "theme-switch", role: "group", "aria-label": "테마" });
-  const themeOpts = THEMES.map((t) => iconButton(t, THEME_LABELS[t], {
-    class: "theme-opt",
-    onclick: (ev) => {
-      ev.stopPropagation();
-      if (!themeEl.classList.contains("open")) { setThemeOpen(true); return; }
-      theme = t;
+  // Theme toggle: one button showing the current theme; clicking it switches light <-> dark right away.
+  const themeBtn = iconButton(theme, "", {
+    onclick: () => {
+      theme = theme === "dark" ? "light" : "dark";
       try { localStorage.setItem("vb.theme", theme); } catch {}
       applyTheme(theme);
-      setThemeOpen(false);
+      showTheme();
     },
-  }));
-  themeEl.append(...themeOpts);
-  function setThemeOpen(open) {
-    themeEl.classList.toggle("open", open);
-    themeOpts.forEach((btn, i) => {
-      const t = THEMES[i], current = t === theme;
-      btn.classList.toggle("current", current);
-      btn.setAttribute("aria-pressed", String(current));
-      // collapsed: only the current one is visible / focusable
-      btn.tabIndex = open || current ? 0 : -1;
-      const tip = open ? THEME_LABELS[t] : `테마: ${THEME_LABELS[t]}`;
-      btn.setAttribute("aria-label", tip);
-      btn.dataset.tip = tip;
-    });
-    if (open) themeOpts[THEMES.indexOf(theme)].focus();
+  });
+  function showTheme() {
+    const tip = `테마: ${THEME_LABELS[theme]}`;
+    themeBtn.innerHTML = ICONS[theme];
+    themeBtn.setAttribute("aria-label", tip);
+    themeBtn.dataset.tip = tip;
   }
-  setThemeOpen(false);
-  document.addEventListener("click", (ev) => {
-    if (themeEl.classList.contains("open") && !themeEl.contains(ev.target)) setThemeOpen(false);
-  });
-  themeEl.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && themeEl.classList.contains("open")) { ev.stopPropagation(); setThemeOpen(false); }
-  });
-  metaEl.append(refreshBtn, failedEl, clearDataBtn, themeEl);
+  showTheme();
+  metaEl.append(refreshBtn, failedEl, clearDataBtn, themeBtn);
   const balanceEl = h("div", { class: "balance", "aria-live": "polite" });
   // own remaining leave; clicking opens everyone's leave status (built once, updated in renderBalance)
   const balanceBtn = h("button", { type: "button", class: "balance-btn", onclick: () => openPopup() });
@@ -978,7 +967,11 @@
   // header so it is not hidden below the fold. Returns the resulting scrollTop.
   let calAutoTop = null; // scrollTop set by alignToday; differs once the user scrolls the calendar
   function alignToday(cal) {
-    const week = cal.querySelector(".day-head.today:not(.outside)")?.closest(".week");
+    // with weekends hidden, a Saturday/Sunday "today" has no cell: use the weekday it maps to
+    const inMonth = state.year === now.getFullYear() && state.month === now.getMonth();
+    const cell = cal.querySelector(".day-head.today:not(.outside)")
+      ?? (inMonth ? cal.querySelector(`.day-head[data-date="${toWeekday(today)}"]`) : null);
+    const week = cell?.closest(".week");
     if (!week) return cal.scrollTop;
     const header = cal.querySelector(".weekday-row")?.offsetHeight ?? 0;
     const top = week.getBoundingClientRect().top - cal.getBoundingClientRect().top + cal.scrollTop - header;
@@ -1007,7 +1000,7 @@
       matchesQuery(q, e.name, e.dept) &&
       !state.hiddenTypes.has(e.type)
     );
-    const deptSet = effectiveDepts(state.org, state.depts);
+    const deptSet = state.depts;
     const matched = state.depts.size === 0 ? base : base.filter((e) => deptSet.has(e.dept));
     const filtered = matched.filter((e) => e.date >= from && e.date <= to);
     const byDate = new Map();
@@ -1301,7 +1294,7 @@
         : null);
 
     // table
-    const deptSet = effectiveDepts(state.org, popup.depts);
+    const deptSet = popup.depts;
     const q = popup.query.trim();
     const rows = people.filter((p) =>
       (popup.depts.size === 0 || deptSet.has(p.dept)) &&
@@ -1424,6 +1417,7 @@
     if (!state.all && popup.open) closePopup();
     state.me = store.me ?? null;
     state.org = buildOrg(store.orgTree);
+    if (state.org) migrateDepts(state.org);
     state.data = normalize(store, store.publicHolidays?.data ?? {});
     state.diag = store.diag ?? null;
     render();
